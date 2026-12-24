@@ -61,6 +61,9 @@ public static class Win
     [DllImport("user32")] static extern void mouse_event(uint flags, int x, int y, int data, IntPtr extra);
     public static void Mouse(int x, int y, uint flags) { SetCursorPos(x, y); mouse_event(flags, 0, 0, 0, IntPtr.Zero); }     // 1 移动，2 按下，4 松开
     [DllImport("user32")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int height, bool paint);
+    [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    // 一直放在最上面，或者恢复平常。机器自己弹出来的窗口就挡不住它了
+    public static bool Top(IntPtr h, bool on) { return SetWindowPos(h, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, 0x13); }
     public static bool Animation(bool on) { return SystemParametersInfoW(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
     // 在 ms 毫秒里不停地截下屏幕中间一块，返回画面每次变化的时间
     public static int[] Frames(int x, int y, int w, int h, int ms)
@@ -253,7 +256,7 @@ try {
     foreach ($n in '拖进来的文件夹\一.txt', '选的文件夹\二.txt', '选的文件一.txt', '选的文件二.txt') { $n | Set-Content "$drag\$n" -Encoding UTF8 }
     $want3 = Digest $drag; Start-Process explorer.exe "`"$drag`""
     $w = Wait-For '资源管理器窗口' 20 { @($shell.Windows() | Where-Object { $_.Document.Folder.Self.Path -eq $drag })[0] }
-    $me = $AE::FromHandle($app.MainWindowHandle).Current.BoundingRectangle
+    $me = $AE::FromHandle($app.MainWindowHandle).Current.BoundingRectangle; [void][Win]::Top($app.MainWindowHandle, $true); [void][Win]::Top([IntPtr]$w.HWND, $true)
     [void][Win]::MoveWindow([IntPtr]$w.HWND, 0, 100, [int]($me.X + $me.Width / 2), 500, $true); $w.Document.CurrentViewMode = 4; Start-Sleep 2      # 4：详细信息
     $r = (Wait-For '资源管理器里的文件夹' 20 {
         $AE::FromHandle([IntPtr]$w.HWND).FindAll($Scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition $AE::NameProperty, '拖进来的文件夹')) | Where-Object { $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem } | Select-Object -First 1
@@ -261,7 +264,7 @@ try {
     $x = $r.X + 50; $y = $r.Y + $r.Height / 2; $dx = $me.X + $me.Width * 0.8 - $x; $dy = $me.Y + $me.Height * 0.8 - $y
     [Win]::Mouse($x, $y, 1); Start-Sleep 1; [Win]::Mouse($x, $y, 2); Start-Sleep 1
     1..30 | ForEach-Object { [Win]::Mouse($x + $dx * $_ / 30, $y + $dy * $_ / 30, 1); Start-Sleep -Milliseconds 40 }
-    Start-Sleep 1; Shot '拖到窗口上'; [Win]::Mouse($x + $dx, $y + $dy, 4)
+    Start-Sleep 1; Shot '拖到窗口上'; [Win]::Mouse($x + $dx, $y + $dy, 4); [void][Win]::Top($app.MainWindowHandle, $false)
     Answer '开始隐藏'; Hidden "$drag\拖进来的文件夹"; Must $true '从资源管理器拖进来，藏好了'; $w.Quit()
     PutBack "$drag\拖进来的文件夹"
     Pick 'AddFolder' '选择要隐藏的文件夹' "$drag\选的文件夹"; Answer '开始隐藏'; Hidden "$drag\选的文件夹"; PutBack "$drag\选的文件夹"; Must $true '在选择窗口里挑文件夹'
