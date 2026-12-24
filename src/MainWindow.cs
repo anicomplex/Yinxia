@@ -120,7 +120,9 @@ namespace HideBox
             Window.Closing += Closing;
             Window.SourceInitialized += delegate
             {
-                HwndSource.FromHwnd(new WindowInteropHelper(Window).Handle).AddHook(Hook);
+                IntPtr h = new WindowInteropHelper(Window).Handle;
+                HwndSource.FromHwnd(h).AddHook(Hook);
+                Fit(h);
                 Look.Apply(Window);
             };
             Window.Loaded += delegate { Shell.RepairMenu(); pass1.Focus(); Drift(); };
@@ -243,6 +245,24 @@ namespace HideBox
             i.VerticalAlignment = VerticalAlignment.Top;
             i.IsHitTestVisible = false;
             return i;
+        }
+
+        // 屏幕小、缩放又大时（比如 1080p 的笔记本用 150%），默认的窗口比屏幕还高，标题栏会伸到屏幕外面。缩到放得下为止。
+        void Fit(IntPtr h)
+        {
+            Native.MonitorInfo m = new Native.MonitorInfo();
+            m.Size = Marshal.SizeOf(typeof(Native.MonitorInfo));
+            if (!Native.GetMonitorInfoW(Native.MonitorFromWindow(h, 2), ref m)) return;
+            DpiScale dpi = VisualTreeHelper.GetDpi(Window);
+            double wide = (m.Work.Right - m.Work.Left) / dpi.DpiScaleX, high = (m.Work.Bottom - m.Work.Top) / dpi.DpiScaleY;
+            double width = Math.Min(Window.Width, wide - 24), height = Math.Min(Window.Height, high - 24);
+            if (width == Window.Width && height == Window.Height) return;
+            Window.MinWidth = Math.Min(Window.MinWidth, width);
+            Window.MinHeight = Math.Min(Window.MinHeight, height);
+            Window.Width = width;
+            Window.Height = height;
+            Window.Left = m.Work.Left / dpi.DpiScaleX + (wide - width) / 2;
+            Window.Top = m.Work.Top / dpi.DpiScaleY + (high - height) / 2;
         }
 
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)

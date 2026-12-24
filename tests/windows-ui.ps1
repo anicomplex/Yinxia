@@ -64,6 +64,21 @@ public static class Win
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     // 一直放在最上面，或者恢复平常。机器自己弹出来的窗口就挡不住它了
     public static bool Top(IntPtr h, bool on) { return SetWindowPos(h, (IntPtr)(on ? -1 : -2), 0, 0, 0, 0, 0x13); }
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; public Rectangle All { get { return Rectangle.FromLTRB(Left, Top, Right, Bottom); } } }
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    [DllImport("user32")] static extern bool SystemParametersInfoW(uint what, uint n, out Box r, uint how);
+    // 窗口的位置，以及屏幕上除了任务栏以外能用的区域
+    public static Rectangle[] Place(IntPtr h) { Box a, b; GetWindowRect(h, out a); SystemParametersInfoW(0x30, 0, out b, 0); return new[] { a.All, b.All }; }
+    [DllImport("user32")] static extern int ChangeDisplaySettingsW(byte[] mode, uint flags);
+    // 临时换屏幕分辨率，返回 0 表示成功。宽是 0 时恢复原来的
+    public static int Resize(int w, int h)
+    {
+        if (w == 0) return ChangeDisplaySettingsW(null, 0);
+        byte[] m = new byte[220];       // DEVMODEW
+        BitConverter.GetBytes((short)m.Length).CopyTo(m, 68); BitConverter.GetBytes(0x180000).CopyTo(m, 72);        // 只说明了宽和高
+        BitConverter.GetBytes(w).CopyTo(m, 172); BitConverter.GetBytes(h).CopyTo(m, 176);
+        return ChangeDisplaySettingsW(m, 0);
+    }
     public static bool Animation(bool on) { return SystemParametersInfoW(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
     // 在 ms 毫秒里不停地截下屏幕中间一块，返回画面每次变化的时间
     public static int[] Frames(int x, int y, int w, int h, int ms)
@@ -140,6 +155,10 @@ function Unlock($pw) { Try-Password $pw; Id 'SettingsButton' | Out-Null }
 function Lock { Press (Id 'LockNowButton'); Id 'Pass1' | Out-Null }
 function Digest($dir) { (Get-ChildItem -LiteralPath $dir -Recurse -Force -File | Sort-Object FullName | ForEach-Object { $_.FullName + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash }) -join "`n" }
 function Must($ok, $what) { if (-not $ok) { throw "不对：$what" }; Write-Host "  对：$what" }
+function Fits($when) {
+    $app.Refresh(); $w, $a = [Win]::Place($app.MainWindowHandle)
+    Must $a.Contains($w) "${when}，窗口整个在屏幕上（窗口 $($w.Width)×$($w.Height)，左上角 $($w.X),$($w.Y)；屏幕能用 $($a.Width)×$($a.Height)）"
+}
 function Timed($what, [scriptblock]$body) { $t = Get-Date; & $body; Write-Host "  $what 用了 $([Math]::Round(((Get-Date) - $t).TotalSeconds, 1)) 秒" }
 # 做一个动作，看动画顺不顺：这段时间里画面变了几次，最长停顿多久
 function Smooth($what, [scriptblock]$body, $ms = 700) {
@@ -197,7 +216,7 @@ try {
     Write-Host '--- 启动'
     Open-App; Write-Host "  内存 $([int]((Get-Process -Id $app.Id).WorkingSet64 / 1MB)) MB"; $app.Kill(); $app.WaitForExit()
     Open-App "$bin\HideBox-csc5.exe"; Shot '自带编译器编译的'; $app.Kill(); $app.WaitForExit()
-    Open-App; Start-Sleep 1; Shot '设置密码'
+    Open-App; Start-Sleep 1; Shot '设置密码'; Fits '平常的屏幕'
     # 背景动画太费处理器的话，几秒后会自己停下
     foreach ($when in '刚开始', '几秒以后') {
         $app.Refresh(); $t = $app.TotalProcessorTime; Start-Sleep 4; $app.Refresh()
@@ -330,7 +349,7 @@ try {
     foreach ($m in 0x11, 0x16) { foreach ($h in [Win]::Of($app.Id)) { $x = [IntPtr]::Zero; [void][Win]::SendMessageTimeoutW($h, $m, [IntPtr][int]($m -eq 0x16), [IntPtr]0x80000000L, 2, 8000, [ref]$x) } }
     Gone $album; Write-Host "  关机时 $([Math]::Round(((Get-Date) - $t).TotalSeconds, 1)) 秒内收好了"
     Must $app.WaitForExit(10000) '程序随后自己退出'
-    Open-App; Shot '深色-锁定'; Unlock $password; Start-Sleep 1; Shot '接着处理'; Settled '私人相册' '打开'
+    Open-App; Shot '重新打开'; Unlock $password; Start-Sleep 1; Shot '接着处理'; Settled '私人相册' '打开'
     Timed '打开视频（快速）' { Press (RowButton '影视' 0); Back $video }; Must ((Digest $video) -eq $want2) '视频内容一致'
     Press (Id 'HideAll'); Hidden $video
 
@@ -342,6 +361,12 @@ try {
     Press (Reach 'RemoveAll'); Start-Sleep 1; Shot '移除'
     Answer '移除'; Answer '退出'; Must $app.WaitForExit(10000) '移除后退出'
     Must (-not (Test-Path 'D:\.hbx') -and -not (Test-Path "$env:LOCALAPPDATA\.hbx") -and -not (Test-Path 'HKCU:\Software\Classes\Directory\shell\HideBox') -and -not (Test-Path 'HKCU:\Software\HideBox')) '保险箱、右键菜单和外观设置都清干净了'
+
+    Write-Host '--- 很小的屏幕'
+    # 相当于 1080p 的笔记本用 175% 以上的缩放
+    $r = [Win]::Resize(800, 600); Start-Sleep 3
+    if ($r) { Write-Host "  这台机器换不了分辨率（返回 $r），跳过" }
+    else { Open-App; Start-Sleep 1; Shot '小屏幕'; Fits '屏幕只有 800×600'; $app.Kill(); $app.WaitForExit(); [void][Win]::Resize(0, 0) }
 }
 catch {
     Shot '出错'; Write-Host "  出错时界面上的字：$(Texts)"; throw

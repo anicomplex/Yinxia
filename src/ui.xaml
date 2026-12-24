@@ -198,55 +198,57 @@
         <Ellipse x:Name="Spot1" Width="760" Height="760" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-270,-300" Fill="{DynamicResource Glow1}" CacheMode="{StaticResource Rough}"/>
         <Ellipse x:Name="Spot2" Width="560" Height="560" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-220,-60,0" Fill="{DynamicResource Glow2}" CacheMode="{StaticResource Rough}"/>
       </Grid>
-      <Grid x:Name="LockCard" Width="392" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,34,0,18">
-        <Grid CacheMode="{StaticResource Sharp}">
-          <Border CornerRadius="16" Background="{DynamicResource Glass}">
-            <Border.Effect><DropShadowEffect BlurRadius="44" ShadowDepth="10" Direction="270" Opacity="0.16"/></Border.Effect>
+      <Viewbox StretchDirection="DownOnly" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,34,0,18">    <!-- 窗口太矮、放不下时整张卡片缩小一点，免得底下的提醒被切掉 -->
+        <Grid x:Name="LockCard" Width="392">
+          <Grid CacheMode="{StaticResource Sharp}">
+            <Border CornerRadius="16" Background="{DynamicResource Glass}">
+              <Border.Effect><DropShadowEffect BlurRadius="44" ShadowDepth="10" Direction="270" Opacity="0.16"/></Border.Effect>
+            </Border>
+          </Grid>
+          <Border CornerRadius="16" BorderThickness="1" BorderBrush="{DynamicResource GlassStroke}" Padding="36,24,36,24">
+            <StackPanel>
+              <Grid Width="106" Height="106" Margin="0,2,0,2">
+                <Ellipse x:Name="LockRing" StrokeThickness="3" Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeDashArray="26 200" StrokeDashCap="Round" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                  <Ellipse.RenderTransform><RotateTransform x:Name="LockTurn"/></Ellipse.RenderTransform>
+                </Ellipse>
+                <ContentControl x:Name="LockLogo" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Grid>
+              <TextBlock x:Name="LockTitle" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+              <TextBlock x:Name="LockHint" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" LineHeight="21" Margin="0,4,0,18"
+                         Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+              <ContentControl x:Name="Pass1" Focusable="False"/>
+              <StackPanel x:Name="NewPanel" Visibility="Collapsed">
+                <ContentControl x:Name="Pass2" Focusable="False" Margin="0,8,0,0"/>
+                <ui:TextBox x:Name="HintBox" Height="36" Margin="0,8,0,0" MaxLength="60" PlaceholderText="密码提示（可以不填，谁都能看到）" AutomationProperties.Name="密码提示"/>
+              </StackPanel>
+              <DockPanel Margin="0,6,0,0" MinHeight="26">
+                <Button x:Name="MakeLink" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="帮我想一个" Margin="8,0,-6,0" VerticalAlignment="Top"/>
+                <TextBlock x:Name="LockNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+              </DockPanel>
+              <ui:Button x:Name="LockButton" Appearance="Primary" HorizontalAlignment="Stretch" Height="38" Margin="0,8,0,0"/>
+              <Border x:Name="HintCard" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed" Background="{DynamicResource Soft}">
+                <DockPanel>
+                  <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Lightbulb24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                  <TextBlock x:Name="HintShown" TextWrapping="Wrap" FontSize="13" LineHeight="19" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                </DockPanel>
+              </Border>
+              <Border x:Name="LockWarning" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed"
+                      Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+                <DockPanel>
+                  <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Warning24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
+                  <TextBlock TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                             Text="密码不会保存在任何地方。忘了密码，隐藏的文件就再也打不开了，没有任何找回办法。"/>
+                </DockPanel>
+              </Border>
+              <StackPanel x:Name="LockLinks" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+                <Button x:Name="HintLink" Style="{StaticResource Link}" Content="密码提示"/>
+                <Button x:Name="ForgotLink" Style="{StaticResource Link}" Content="忘了密码？" Margin="10,0,0,0"/>
+                <Button x:Name="BackLink" Style="{StaticResource Link}" Content="返回，解锁原来的"/>
+              </StackPanel>
+            </StackPanel>
           </Border>
         </Grid>
-        <Border CornerRadius="16" BorderThickness="1" BorderBrush="{DynamicResource GlassStroke}" Padding="36,24,36,24">
-          <StackPanel>
-            <Grid Width="106" Height="106" Margin="0,2,0,2">
-              <Ellipse x:Name="LockRing" StrokeThickness="3" Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeDashArray="26 200" StrokeDashCap="Round" Opacity="0" RenderTransformOrigin="0.5,0.5">
-                <Ellipse.RenderTransform><RotateTransform x:Name="LockTurn"/></Ellipse.RenderTransform>
-              </Ellipse>
-              <ContentControl x:Name="LockLogo" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Grid>
-            <TextBlock x:Name="LockTitle" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-            <TextBlock x:Name="LockHint" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" LineHeight="21" Margin="0,4,0,18"
-                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-            <ContentControl x:Name="Pass1" Focusable="False"/>
-            <StackPanel x:Name="NewPanel" Visibility="Collapsed">
-              <ContentControl x:Name="Pass2" Focusable="False" Margin="0,8,0,0"/>
-              <ui:TextBox x:Name="HintBox" Height="36" Margin="0,8,0,0" MaxLength="60" PlaceholderText="密码提示（可以不填，谁都能看到）" AutomationProperties.Name="密码提示"/>
-            </StackPanel>
-            <DockPanel Margin="0,6,0,0" MinHeight="26">
-              <Button x:Name="MakeLink" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="帮我想一个" Margin="8,0,-6,0" VerticalAlignment="Top"/>
-              <TextBlock x:Name="LockNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,4,0,0"/>
-            </DockPanel>
-            <ui:Button x:Name="LockButton" Appearance="Primary" HorizontalAlignment="Stretch" Height="38" Margin="0,8,0,0"/>
-            <Border x:Name="HintCard" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed" Background="{DynamicResource Soft}">
-              <DockPanel>
-                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Lightbulb24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
-                <TextBlock x:Name="HintShown" TextWrapping="Wrap" FontSize="13" LineHeight="19" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-              </DockPanel>
-            </Border>
-            <Border x:Name="LockWarning" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed"
-                    Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
-              <DockPanel>
-                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Warning24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
-                <TextBlock TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Text="密码不会保存在任何地方。忘了密码，隐藏的文件就再也打不开了，没有任何找回办法。"/>
-              </DockPanel>
-            </Border>
-            <StackPanel x:Name="LockLinks" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
-              <Button x:Name="HintLink" Style="{StaticResource Link}" Content="密码提示"/>
-              <Button x:Name="ForgotLink" Style="{StaticResource Link}" Content="忘了密码？" Margin="10,0,0,0"/>
-              <Button x:Name="BackLink" Style="{StaticResource Link}" Content="返回，解锁原来的"/>
-            </StackPanel>
-          </StackPanel>
-        </Border>
-      </Grid>
+      </Viewbox>
     </Grid>
 
     <!-- ② 主界面 -->
@@ -451,7 +453,7 @@
           <Grid>
             <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Border Background="{DynamicResource ContentDialogTopOverlay}" CornerRadius="9,9,0,0">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+              <ScrollViewer x:Name="SheetScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
                 <StackPanel Margin="24,22,24,20">
 
                   <StackPanel x:Name="MakerPanel" Visibility="Collapsed">

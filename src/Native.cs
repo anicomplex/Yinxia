@@ -235,6 +235,19 @@ namespace HideBox
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool AllowSetForegroundWindow(int processId);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Box { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MonitorInfo { public int Size; public Box Screen, Work; public uint Flags; }
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         public static extern void SHChangeNotify(int eventId, uint flags, string item1, string item2);
     }

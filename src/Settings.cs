@@ -305,6 +305,14 @@ namespace HideBox
             if (r == 0) await PrintCard(pw, Session.Hint());
         }
 
+        // 打开生成密码（MakerPanel）或者打印预览（PrintPanel）。
+        void OpenSheet(string panel)
+        {
+            foreach (string p in new[] { "MakerPanel", "PrintPanel" }) Show(p, p == panel);
+            Get<ScrollViewer>("SheetScroll").ScrollToTop();
+            sheet.Open();
+        }
+
         // 显示密码卡的样子，确认后打印。
         async Task PrintCard(string password, string hint)
         {
@@ -316,9 +324,7 @@ namespace HideBox
             named.Unchecked += draw;
             draw(null, null);
             Note("PrintNote", "", false);
-            Show("MakerPanel", false);
-            Show("PrintPanel", true);
-            sheet.Open();
+            OpenSheet("PrintPanel");
             int r = await sheet.Ask(null, delegate
             {
                 bool done = false;
@@ -406,9 +412,7 @@ namespace HideBox
             else MakeNew();
             while (true)
             {
-                Show("MakerPanel", true);
-                Show("PrintPanel", false);
-                sheet.Open();
+                OpenSheet("MakerPanel");
                 int r = await sheet.Ask(null, null, "使用这个密码", "打印密码卡", "取消");
                 string p = made.Text;
                 if (r == 1) { await PrintCard(p, view == "LockView" ? Get<TextBox>("HintBox").Text.Trim() : ""); continue; }
