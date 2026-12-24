@@ -308,7 +308,11 @@ namespace HideBox
         {
             Fault.At("move");
             if (Fault.RefuseMove != null && Fault.RefuseMove(from)) throw new FsException(Native.ERROR_ACCESS_DENIED, from);
+            uint a = Attr(from);
             if (!Native.MoveFileExW(Lp(from), Lp(to), 0)) Fail(from);
+            // NTFS 会给每个改过名的文件加上“存档”属性。原来没有的，去掉它，还原后才和原来一样。
+            if ((a & (Native.ATTR_ARCHIVE | Native.ATTR_DIRECTORY)) == 0 && (Attr(to) & (Native.ATTR_ARCHIVE | Native.ATTR_DIRECTORY)) == Native.ATTR_ARCHIVE)
+                try { SetAttr(to, a & keepAttrs); } catch (FsException) { }
         }
 
         // 杀毒软件、索引服务会短暂占用文件，稍等再试通常就好了。
@@ -524,6 +528,14 @@ namespace HideBox
         }
 
         // 设置文件夹的权限（SDDL 写法），不再继承上级。
+        // 有没有权限在这个文件夹里新建文件（或文件夹）。只问，不真的建。
+        public static bool MayAdd(string dir, bool folder)
+        {
+            using (SafeFileHandle h = Native.CreateFileW(Lp(dir), folder ? Native.FILE_ADD_SUBDIRECTORY : Native.FILE_ADD_FILE, Native.SHARE_ALL,
+                IntPtr.Zero, Native.OPEN_EXISTING, Native.FLAG_BACKUP_SEMANTICS, IntPtr.Zero))
+                return !h.IsInvalid || Marshal.GetLastWin32Error() != Native.ERROR_ACCESS_DENIED;
+        }
+
         public static void SetAcl(string p, string sddl)
         {
             IntPtr sd;

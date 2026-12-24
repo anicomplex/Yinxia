@@ -159,6 +159,8 @@ namespace HideBox
                 if (Fs.Within(path, volume + s)) throw new HbException("这是系统文件夹，不能隐藏。");
             string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
             if (!string.IsNullOrEmpty(exe) && Fs.Within(exe, path)) throw new HbException("隐匣程序自己就在这里面，隐藏之后就没法打开它了。请先把程序移到别的位置。");
+            // 比如 C 盘根目录下的文件：普通程序也许搬得走，却没有权限再放回去，藏起来就打不开了。
+            if (!Fs.MayAdd(Fs.Parent(path), Fs.IsDir(path))) throw new HbException("“" + path + "”所在的位置不允许普通程序新建内容，藏起来以后就放不回去了。\n\n请先把它移到别的文件夹里，再隐藏。");
         }
 
         // 在网盘同步目录里：本机藏起来了，云端仍会留有副本。

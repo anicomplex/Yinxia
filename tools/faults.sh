@@ -1,9 +1,11 @@
 # 断电 + 出错测试：在每一步写盘之后“断电”，或让每一步失败，再检查有没有丢东西。
-# 全部约 2 分钟；用 OPS="hide open" 之类可以只跑一部分。
+# 全部约 3 分钟；用 OPS="hide open" 之类可以只跑一部分。space- 开头的是伪装空间、密码和提示的改动。
 . "$(dirname "$0")/env.sh"; cd "$SP/t"; mkdir -p faults; rm -f faults/*
 LANES=5; lane base; for i in $(seq 1 $LANES); do lane f$i; rm -rf $LANE/drive_c/hf-*; done
-OPS=${OPS:-"hide open rehide unhide stash hide-merge rehide-merge stash-merge"}
-for part in 0 1 2; do for kind in crash fail; do for op in $OPS; do for mode in full quick; do echo "$kind $op $mode $part 3"; done; done; done; done > jobs.txt
+OPS=${OPS:-"hide open rehide unhide stash hide-merge rehide-merge stash-merge space-make space-delete space-return space-alarm space-tries space-wrong space-hint space-password"}
+for part in 0 1 2; do for kind in crash fail; do for op in $OPS; do for mode in full quick; do
+  [[ $op = space-* && $mode = quick ]] || echo "$kind $op $mode $part 3"
+done; done; done; done > jobs.txt
 run() { while :; do
     job=$(flock jobs.lock sh -c 'head -1 jobs.txt; sed -i 1d jobs.txt'); [ -z "$job" ] && break
     n=$(echo "$job" | tr ' ' '-')

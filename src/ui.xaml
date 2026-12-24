@@ -1,17 +1,18 @@
-<!-- 界面外观。运行时加载，所有逻辑在 MainWindow.cs。颜色全部引用主题资源，亮色/暗色自动切换。 -->
+<!-- 界面外观。运行时加载，逻辑在 MainWindow.cs 和 Settings.cs。
+     颜色全部引用资源：控件的由界面库按亮色/暗色提供；Brand、Banner、Glow、Glass、Soft 等随配色变化，由 Look.cs 放进来。 -->
 <ui:FluentWindow xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-                 Title="隐匣" Width="920" Height="680" MinWidth="720" MinHeight="560"
+                 Title="隐匣" Width="940" Height="700" MinWidth="740" MinHeight="600"
                  WindowStartupLocation="CenterScreen" ExtendsContentIntoTitleBar="True"
                  WindowBackdropType="Mica" WindowCornerPreference="Round"
                  FontFamily="Segoe UI, Microsoft YaHei UI, Microsoft YaHei" FontSize="14"
                  UseLayoutRounding="True" AllowDrop="True" TextOptions.TextFormattingMode="Display">
   <ui:FluentWindow.Resources>
-    <LinearGradientBrush x:Key="Brand" StartPoint="0,0" EndPoint="1,1">
-      <GradientStop Color="#5B8DFF" Offset="0"/><GradientStop Color="#3355E0" Offset="0.6"/><GradientStop Color="#4A3FD0" Offset="1"/>
-    </LinearGradientBrush>
-
+    <!-- 阴影和大片渐变画起来很慢，画好一次存成图，以后直接贴。没有显卡加速时（远程桌面、虚拟机）差别很大 -->
+    <BitmapCache x:Key="Once"/>
+    <BitmapCache x:Key="Sharp" RenderAtScale="2"/>
+    <BitmapCache x:Key="Rough" RenderAtScale="0.25"/>
     <Style x:Key="Body" TargetType="TextBlock">
       <Setter Property="TextWrapping" Value="Wrap"/>
       <Setter Property="LineHeight" Value="21"/>
@@ -23,6 +24,35 @@
       <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}"/>
     </Style>
 
+    <!-- 界面库 4.3.0 的按钮按下去时文字会变黑，深色界面里就看不见了。库的作者已经改好，但还没有发布，先在这里补上 -->
+    <Style TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+      <Style.Triggers>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Foreground" Value="{Binding PressedForeground, RelativeSource={RelativeSource Self}}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+
+    <!-- 像链接一样的小按钮 -->
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Box" Background="Transparent" CornerRadius="4" Padding="6,4">
+              <StackPanel Orientation="Horizontal">
+                <ContentPresenter TextElement.Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource Soft}"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="0.4"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- 二选一的大选项 -->
     <Style x:Key="Choice" TargetType="RadioButton">
       <Setter Property="Margin" Value="0,0,0,8"/>
@@ -31,7 +61,7 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Box" CornerRadius="6" Padding="16,14" BorderThickness="1"
+            <Border x:Name="Box" CornerRadius="8" Padding="16,14" BorderThickness="1"
                     Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource ControlStrokeColorSecondaryBrush}">
               <DockPanel>
                 <Grid DockPanel.Dock="Left" Width="18" Height="18" Margin="0,1,14,0" VerticalAlignment="Top">
@@ -46,6 +76,7 @@
                 <Setter TargetName="Box" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
               </Trigger>
               <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Soft}"/>
                 <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
                 <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
                 <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource AccentFillColorDefaultBrush}"/>
@@ -53,6 +84,62 @@
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="Box" Property="Opacity" Value="0.5"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 并排的几个选项，放在一个圆角的槽里 -->
+    <Style x:Key="Segment" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Box" CornerRadius="5" Padding="14,5" BorderThickness="1" Background="Transparent" BorderBrush="Transparent">
+              <ContentPresenter x:Name="Text" HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="{DynamicResource ControlSolidFillColorDefaultBrush}"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorSecondaryBrush}"/>
+                <Setter TargetName="Text" Property="TextElement.Foreground" Value="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                <Setter TargetName="Text" Property="TextElement.FontWeight" Value="SemiBold"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 一套配色：渐变圆点，下面是名字 -->
+    <Style x:Key="Swatch" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="80"/>
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource DefaultControlFocusVisualStyle}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border Background="Transparent" Padding="0,6">
+              <StackPanel>
+                <Grid Width="46" Height="46">
+                  <Ellipse x:Name="Ring" StrokeThickness="2" Stroke="{DynamicResource AccentFillColorDefaultBrush}" Opacity="0"/>
+                  <Ellipse x:Name="Spot" Width="34" Height="34" Fill="{TemplateBinding Background}"/>
+                  <ui:SymbolIcon x:Name="Tick" Symbol="Checkmark24" Filled="True" FontSize="17" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                </Grid>
+                <TextBlock x:Name="Text" Text="{TemplateBinding Content}" FontSize="12" Margin="0,5,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Opacity" Value="0.45"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Opacity" Value="1"/>
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="Text" Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <Setter TargetName="Text" Property="FontWeight" Value="SemiBold"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -68,14 +155,14 @@
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <Border Width="42" Height="42" CornerRadius="8" Margin="0,0,14,0" Background="{Binding Tile}">
+          <Border Width="42" Height="42" CornerRadius="10" Margin="0,0,14,0" Background="{Binding Tile}">
             <ui:SymbolIcon Symbol="{Binding Icon}" Filled="True" FontSize="23" Foreground="{Binding Tint}"
                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
-            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" ToolTipService.ShowDuration="6000"
                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+            <TextBlock Text="{Binding Detail}" Style="{StaticResource Caption}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" ToolTipService.ShowDuration="6000"/>
           </StackPanel>
           <Border x:Name="Badge" Grid.Column="2" CornerRadius="10" Padding="10,3" Margin="0,0,12,0" VerticalAlignment="Center" Visibility="Collapsed"
                   Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
@@ -99,60 +186,129 @@
     </DataTemplate>
   </ui:FluentWindow.Resources>
 
-  <Grid>
+  <Grid x:Name="Root">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <ui:TitleBar x:Name="Bar" Title="隐匣" Grid.Row="0" Height="32" Padding="14,0"/>
+    <ui:TitleBar Title="隐匣" Grid.Row="0" Height="32" Padding="38,0,14,0" Panel.ZIndex="1"/>
+    <ContentControl x:Name="BarLogo" Grid.Row="0" Margin="15,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" Focusable="False" Panel.ZIndex="1"/>
 
-    <!-- ① 解锁 / 首次设置密码 -->
-    <Grid x:Name="LockView" Grid.Row="1">
-      <StackPanel Width="320" VerticalAlignment="Center" Margin="0,0,0,56">
-        <Border Width="72" Height="72" CornerRadius="17" HorizontalAlignment="Center" Background="{StaticResource Brand}">
-          <ui:SymbolIcon Symbol="Archive24" Filled="True" FontSize="42" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <!-- ① 解锁 / 设置密码 -->
+    <Grid x:Name="LockView" Grid.RowSpan="2">
+      <Grid ClipToBounds="True" IsHitTestVisible="False">
+        <Ellipse x:Name="Spot0" Width="720" Height="720" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-250,-270,0,0" Fill="{DynamicResource Glow0}" CacheMode="{StaticResource Rough}"/>
+        <Ellipse x:Name="Spot1" Width="760" Height="760" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-270,-300" Fill="{DynamicResource Glow1}" CacheMode="{StaticResource Rough}"/>
+        <Ellipse x:Name="Spot2" Width="560" Height="560" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-220,-60,0" Fill="{DynamicResource Glow2}" CacheMode="{StaticResource Rough}"/>
+      </Grid>
+      <Grid x:Name="LockCard" Width="392" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,34,0,18">
+        <Grid CacheMode="{StaticResource Sharp}">
+          <Border CornerRadius="16" Background="{DynamicResource Glass}">
+            <Border.Effect><DropShadowEffect BlurRadius="44" ShadowDepth="10" Direction="270" Opacity="0.16"/></Border.Effect>
+          </Border>
+        </Grid>
+        <Border CornerRadius="16" BorderThickness="1" BorderBrush="{DynamicResource GlassStroke}" Padding="36,24,36,24">
+          <StackPanel>
+            <Grid Width="106" Height="106" Margin="0,2,0,2">
+              <Ellipse x:Name="LockRing" StrokeThickness="3" Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeDashArray="26 200" StrokeDashCap="Round" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                <Ellipse.RenderTransform><RotateTransform x:Name="LockTurn"/></Ellipse.RenderTransform>
+              </Ellipse>
+              <ContentControl x:Name="LockLogo" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Grid>
+            <TextBlock x:Name="LockTitle" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+            <TextBlock x:Name="LockHint" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" LineHeight="21" Margin="0,4,0,18"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <ContentControl x:Name="Pass1" Focusable="False"/>
+            <StackPanel x:Name="NewPanel" Visibility="Collapsed">
+              <ContentControl x:Name="Pass2" Focusable="False" Margin="0,8,0,0"/>
+              <ui:TextBox x:Name="HintBox" Height="36" Margin="0,8,0,0" MaxLength="60" PlaceholderText="密码提示（可以不填，谁都能看到）" AutomationProperties.Name="密码提示"/>
+            </StackPanel>
+            <DockPanel Margin="0,6,0,0" MinHeight="26">
+              <Button x:Name="MakeLink" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="帮我想一个" Margin="8,0,-6,0" VerticalAlignment="Top"/>
+              <TextBlock x:Name="LockNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+            </DockPanel>
+            <ui:Button x:Name="LockButton" Appearance="Primary" HorizontalAlignment="Stretch" Height="38" Margin="0,8,0,0"/>
+            <Border x:Name="HintCard" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed" Background="{DynamicResource Soft}">
+              <DockPanel>
+                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Lightbulb24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+                <TextBlock x:Name="HintShown" TextWrapping="Wrap" FontSize="13" LineHeight="19" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+              </DockPanel>
+            </Border>
+            <Border x:Name="LockWarning" CornerRadius="8" Padding="12,9" Margin="0,14,0,0" Visibility="Collapsed"
+                    Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
+              <DockPanel>
+                <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Warning24" FontSize="17" VerticalAlignment="Top" Margin="0,1,9,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
+                <TextBlock TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                           Text="密码不会保存在任何地方。忘了密码，隐藏的文件就再也打不开了，没有任何找回办法。"/>
+              </DockPanel>
+            </Border>
+            <StackPanel x:Name="LockLinks" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0">
+              <Button x:Name="HintLink" Style="{StaticResource Link}" Content="密码提示"/>
+              <Button x:Name="ForgotLink" Style="{StaticResource Link}" Content="忘了密码？" Margin="10,0,0,0"/>
+              <Button x:Name="BackLink" Style="{StaticResource Link}" Content="返回，解锁原来的"/>
+            </StackPanel>
+          </StackPanel>
         </Border>
-        <TextBlock x:Name="LockTitle" FontSize="24" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,20,0,0"
-                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-        <TextBlock x:Name="LockHint" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" LineHeight="21" Margin="0,6,0,26"
-                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-        <ContentControl x:Name="Pass1" Focusable="False"/>
-        <ContentControl x:Name="Pass2" Focusable="False" Margin="0,10,0,0" Visibility="Collapsed"/>
-        <TextBlock x:Name="LockNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,8,0,0" MinHeight="18"/>
-        <ui:Button x:Name="LockButton" Appearance="Primary" HorizontalAlignment="Stretch" Height="36" Margin="0,10,0,0"/>
-        <Border x:Name="LockWarning" CornerRadius="6" Padding="12,10" Margin="0,18,0,0" Visibility="Collapsed"
-                Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
-          <DockPanel>
-            <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Warning24" FontSize="18" VerticalAlignment="Top" Margin="0,0,10,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
-            <TextBlock TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Text="密码不会保存在任何地方。忘了密码，隐藏的文件就再也打不开了，没有任何找回办法。"/>
-          </DockPanel>
-        </Border>
-      </StackPanel>
+      </Grid>
     </Grid>
 
     <!-- ② 主界面 -->
-    <Grid x:Name="MainView" Grid.Row="1" Margin="32,16,32,24" Visibility="Collapsed">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-      <DockPanel Margin="0,0,0,18">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+    <Grid x:Name="MainView" Grid.Row="1" Margin="32,12,32,24" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,0,16" Height="40">
+        <StackPanel x:Name="MainButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <ui:Button x:Name="SettingsButton" Content="设置" Appearance="Transparent" BorderBrush="Transparent" Icon="{ui:SymbolIcon Settings24}"/>
           <ui:Button x:Name="LockNowButton" Content="锁定" Margin="6,0,0,0" ToolTip="把打开着的都藏回去，再锁上" Icon="{ui:SymbolIcon LockClosed24}"/>
         </StackPanel>
-        <TextBlock Text="隐藏的项目" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-        <TextBlock x:Name="Count" FontSize="14" VerticalAlignment="Bottom" Margin="12,0,0,6" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+        <TextBlock x:Name="MainTitle" Text="隐藏的项目" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+        <Border x:Name="CountChip" CornerRadius="11" Padding="9,2" Margin="12,4,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" Background="{DynamicResource Soft}">
+          <TextBlock x:Name="Count" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+        </Border>
       </DockPanel>
 
-      <Border x:Name="AddBar" Grid.Row="1" CornerRadius="8" Padding="16,14" Margin="0,0,0,12" BorderThickness="1"
-              Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-        <DockPanel>
-          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-            <ui:Button x:Name="AddFolder" Content="隐藏文件夹" Appearance="Primary" Icon="{ui:SymbolIcon FolderAdd24}"/>
-            <ui:Button x:Name="AddFile" Content="隐藏文件" Margin="8,0,0,0" Icon="{ui:SymbolIcon DocumentAdd24}"/>
-          </StackPanel>
-          <TextBlock Text="把文件或文件夹拖到窗口里，或者点右边的按钮选择" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                     Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-        </DockPanel>
+      <StackPanel Grid.Row="1">
+        <!-- 伪装空间被人打开过 -->
+        <Border x:Name="VisitBar" CornerRadius="8" Padding="16,10,10,10" Margin="0,0,0,12" Visibility="Collapsed" Background="{DynamicResource SystemFillColorCriticalBackgroundBrush}">
+          <DockPanel>
+            <ui:Button x:Name="VisitSeen" DockPanel.Dock="Right" Content="知道了" VerticalAlignment="Center"/>
+            <ui:SymbolIcon DockPanel.Dock="Left" Symbol="AlertUrgent24" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorCriticalBrush}"/>
+            <TextBlock x:Name="VisitText" VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+          </DockPanel>
+        </Border>
+        <!-- 正在布置伪装空间 -->
+        <Border x:Name="ArrangeBar" CornerRadius="8" Padding="16,10,10,10" Margin="0,0,0,12" Visibility="Collapsed" Background="{DynamicResource Soft}">
+          <DockPanel>
+            <ui:Button x:Name="ArrangeDone" DockPanel.Dock="Right" Content="布置好了" Appearance="Primary" VerticalAlignment="Center"/>
+            <ui:SymbolIcon DockPanel.Dock="Left" Symbol="Incognito24" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
+            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" LineHeight="20" Margin="0,0,12,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       Text="你正在伪装空间里。输入警报密码的人看到的就是下面这些，只是没有这一条提示。"/>
+          </DockPanel>
+        </Border>
+      </StackPanel>
+
+      <!-- 添加 -->
+      <Border x:Name="AddBar" Grid.Row="2" CornerRadius="12" Height="92" Margin="0,0,0,12" Background="{DynamicResource Banner}">
+        <Grid>
+          <Grid x:Name="AddArt" IsHitTestVisible="False">
+            <Ellipse Width="210" Height="210" Fill="{DynamicResource BannerArt}" Opacity="0.08" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-118,120,-300"/>
+            <Ellipse Width="150" Height="150" Fill="{DynamicResource BannerArt}" Opacity="0.10" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,24,-34,-300"/>
+          </Grid>
+          <Border CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource BannerStroke}" IsHitTestVisible="False"/>
+          <DockPanel>
+            <ContentControl x:Name="AddLogo" DockPanel.Dock="Left" Focusable="False" VerticalAlignment="Center" Margin="0,0,-6,0"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
+              <ui:Button x:Name="AddFolder" Content="隐藏文件夹" Icon="{ui:SymbolIcon FolderAdd24}" Height="34" BorderBrush="{DynamicResource BannerStroke}" MouseOverBorderBrush="{DynamicResource BannerStroke}" PressedBorderBrush="{DynamicResource BannerStroke}"
+                         Background="{DynamicResource BannerButton}" MouseOverBackground="{DynamicResource BannerButton}" PressedBackground="{DynamicResource BannerButton}"
+                         Foreground="{DynamicResource BannerButtonText}" PressedForeground="{DynamicResource BannerButtonText}"/>
+              <ui:Button x:Name="AddFile" Content="隐藏文件" Margin="8,0,0,0" Icon="{ui:SymbolIcon DocumentAdd24}" Height="34" Background="#26FFFFFF" MouseOverBackground="#40FFFFFF" PressedBackground="#1AFFFFFF"
+                         BorderBrush="#55FFFFFF" MouseOverBorderBrush="#80FFFFFF" PressedBorderBrush="#55FFFFFF" Foreground="{DynamicResource OnBanner}" PressedForeground="{DynamicResource OnBanner}"/>
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+              <TextBlock Text="拖进来，就藏起来" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource OnBanner}" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="把文件或文件夹拖到窗口里，或者点右边选择" FontSize="12.5" Margin="0,4,0,0" Foreground="{DynamicResource OnBanner}" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </DockPanel>
+        </Grid>
       </Border>
 
-      <Border x:Name="OpenBar" Grid.Row="2" CornerRadius="8" Padding="16,10,10,10" Margin="0,0,0,12" Visibility="Collapsed"
+      <Border x:Name="OpenBar" Grid.Row="3" CornerRadius="8" Padding="16,10,10,10" Margin="0,0,0,12" Visibility="Collapsed"
               Background="{DynamicResource SystemFillColorCautionBackgroundBrush}">
         <DockPanel>
           <ui:Button x:Name="HideAll" DockPanel.Dock="Right" Content="全部重新隐藏"/>
@@ -161,133 +317,214 @@
         </DockPanel>
       </Border>
 
-      <ScrollViewer x:Name="ListScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <ScrollViewer x:Name="ListScroll" Grid.Row="4" VerticalScrollBarVisibility="Auto" Focusable="False">
         <ItemsControl x:Name="List" ItemTemplate="{StaticResource ItemRow}" Focusable="False"/>
       </ScrollViewer>
 
-      <Grid x:Name="Empty" Grid.Row="1" Grid.RowSpan="3" Visibility="Collapsed">
-        <Rectangle RadiusX="10" RadiusY="10" StrokeThickness="1.5" StrokeDashArray="5 4" Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+      <Grid x:Name="Empty" Grid.Row="2" Grid.RowSpan="3" Visibility="Collapsed">
+        <Rectangle RadiusX="14" RadiusY="14" StrokeThickness="1.5" StrokeDashArray="5 4" Stroke="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
                    Fill="{DynamicResource CardBackgroundFillColorSecondaryBrush}" Opacity="0.75"/>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,12">
-          <ui:SymbolIcon Symbol="FolderArrowUp24" FontSize="52" HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
-          <TextBlock Text="把要隐藏的文件或文件夹拖到这里" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+          <ContentControl x:Name="EmptyLogo" Focusable="False" HorizontalAlignment="Center"/>
+          <TextBlock Text="把要隐藏的文件或文件夹拖到这里" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,22,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
           <TextBlock Text="隐藏后，它会从原来的位置彻底消失；输入密码打开时，又回到原来的位置" HorizontalAlignment="Center" Margin="0,8,0,24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-            <ui:Button x:Name="AddFolder2" Content="选择文件夹" Appearance="Primary" Icon="{ui:SymbolIcon FolderAdd24}"/>
-            <ui:Button x:Name="AddFile2" Content="选择文件" Margin="8,0,0,0" Icon="{ui:SymbolIcon DocumentAdd24}"/>
+            <ui:Button x:Name="AddFolder2" Content="选择文件夹" Appearance="Primary" Height="36" Icon="{ui:SymbolIcon FolderAdd24}"/>
+            <ui:Button x:Name="AddFile2" Content="选择文件" Margin="8,0,0,0" Height="36" Icon="{ui:SymbolIcon DocumentAdd24}"/>
           </StackPanel>
         </StackPanel>
       </Grid>
     </Grid>
 
-    <!-- 拖着文件经过窗口时 -->
-    <Border x:Name="DropHint" Grid.Row="1" Margin="20,0,20,20" CornerRadius="10" BorderThickness="2" Visibility="Collapsed" IsHitTestVisible="False"
-            BorderBrush="{DynamicResource AccentFillColorDefaultBrush}" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0.94">
-      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-        <ui:SymbolIcon Symbol="FolderArrowUp24" FontSize="52" HorizontalAlignment="Center" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"/>
-        <TextBlock Text="松开鼠标，隐藏它们" FontSize="18" FontWeight="SemiBold" Margin="0,16,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+    <!-- ③ 设置。每一行由 Settings.cs 生成 -->
+    <Grid x:Name="SettingsView" Grid.Row="1" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <StackPanel Orientation="Horizontal" Margin="24,12,32,8" Height="40">
+        <ui:Button x:Name="BackButton" Appearance="Transparent" BorderBrush="Transparent" Padding="9" ToolTip="返回" AutomationProperties.Name="返回" Icon="{ui:SymbolIcon ArrowLeft24}" VerticalAlignment="Center"/>
+        <TextBlock Text="设置" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
       </StackPanel>
-    </Border>
+      <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel x:Name="SettingsList" Margin="32,0,32,28" MaxWidth="900"/>
+      </ScrollViewer>
+    </Grid>
 
-    <!-- 底部一闪而过的提示 -->
-    <Border x:Name="Toast" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="40,0,40,28" MaxWidth="640" CornerRadius="8" Padding="16,12"
-            BorderThickness="1" Visibility="Collapsed" IsHitTestVisible="False"
-            Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
-      <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.18"/></Border.Effect>
-      <DockPanel>
-        <ui:SymbolIcon DockPanel.Dock="Left" Symbol="CheckmarkCircle24" Filled="True" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorSuccessBrush}"/>
-        <TextBlock x:Name="ToastText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-      </DockPanel>
-    </Border>
+    <!-- 拖着文件经过窗口时 -->
+    <Grid x:Name="DropHint" Grid.Row="1" Margin="20,0,20,20" Visibility="Collapsed" IsHitTestVisible="False">
+      <Rectangle RadiusX="14" RadiusY="14" Fill="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0.95"/>
+      <Rectangle x:Name="DropLine" RadiusX="14" RadiusY="14" StrokeThickness="2" StrokeDashArray="6 4" Stroke="{DynamicResource AccentFillColorDefaultBrush}" Fill="{DynamicResource Soft}"/>
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+        <ContentControl x:Name="DropLogo" Focusable="False" HorizontalAlignment="Center"/>
+        <TextBlock Text="松开鼠标，隐藏它们" FontSize="19" FontWeight="SemiBold" Margin="0,20,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+      </StackPanel>
+    </Grid>
 
-    <!-- ③ 对话框和进度，盖在上面 -->
-    <Grid x:Name="Overlay" Grid.Row="1" Background="{DynamicResource ContentDialogSmokeFill}" Visibility="Collapsed">
-      <Border x:Name="Card" Width="500" MaxHeight="600" Margin="24,0,24,24" VerticalAlignment="Center" CornerRadius="8" BorderThickness="1"
-              Background="{DynamicResource ContentDialogBackground}" BorderBrush="{DynamicResource ContentDialogBorderBrush}"
-              KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
-        <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.28"/></Border.Effect>
-        <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-          <Border Background="{DynamicResource ContentDialogTopOverlay}" CornerRadius="7,7,0,0">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-              <StackPanel Margin="24,22,24,22">
-                <TextBlock x:Name="CardTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                <TextBlock x:Name="CardText" Style="{StaticResource Body}" Margin="0,12,0,0"/>
-
-                <!-- 选择隐藏方式 -->
-                <StackPanel x:Name="ModePanel" Margin="0,18,0,0" Visibility="Collapsed">
-                  <RadioButton x:Name="ModeFull" Style="{StaticResource Choice}" GroupName="Mode">
-                    <StackPanel>
-                      <TextBlock Text="完整加密（推荐）" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                      <TextBlock x:Name="ModeFullText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                    </StackPanel>
-                  </RadioButton>
-                  <RadioButton x:Name="ModeQuick" Style="{StaticResource Choice}" GroupName="Mode">
-                    <StackPanel>
-                      <TextBlock Text="快速隐藏" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                      <TextBlock x:Name="ModeQuickText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                    </StackPanel>
-                  </RadioButton>
-                  <TextBlock x:Name="ModeNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,6,0,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
-                </StackPanel>
-
-                <!-- 进度 -->
-                <StackPanel x:Name="WorkPanel" Margin="0,18,0,0" Visibility="Collapsed">
-                  <ProgressBar x:Name="WorkBar" Maximum="1000"/>
-                  <DockPanel Margin="0,12,0,0">
-                    <TextBlock x:Name="WorkRight" DockPanel.Dock="Right" Style="{StaticResource Caption}"/>
-                    <TextBlock x:Name="WorkStage" Style="{StaticResource Caption}"/>
-                  </DockPanel>
-                  <TextBlock x:Name="WorkNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,10,0,0"/>
-                </StackPanel>
-
-                <!-- 修改密码 -->
-                <StackPanel x:Name="PasswordPanel" Margin="0,18,0,0" Visibility="Collapsed">
-                  <ContentControl x:Name="OldPass" Focusable="False"/>
-                  <ContentControl x:Name="NewPass1" Focusable="False" Margin="0,10,0,0"/>
-                  <ContentControl x:Name="NewPass2" Focusable="False" Margin="0,10,0,0"/>
-                  <TextBlock x:Name="PasswordNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,8,0,0" MinHeight="18"/>
-                </StackPanel>
-
-                <!-- 设置 -->
-                <StackPanel x:Name="SettingsPanel" Margin="0,18,0,0" Visibility="Collapsed">
-                  <DockPanel Margin="0,0,0,18">
-                    <ui:Button x:Name="ChangePassword" DockPanel.Dock="Right" Content="修改" VerticalAlignment="Center"/>
-                    <StackPanel Margin="0,0,16,0">
-                      <TextBlock Text="密码" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                      <TextBlock Text="很快就能改完，不需要重新加密文件" Style="{StaticResource Caption}" Margin="0,2,0,0"/>
-                    </StackPanel>
-                  </DockPanel>
-                  <DockPanel Margin="0,0,0,18">
-                    <ui:ToggleSwitch x:Name="MenuSwitch" DockPanel.Dock="Right" VerticalAlignment="Center" OnContent="开" OffContent="关"/>
-                    <StackPanel Margin="0,0,16,0">
-                      <TextBlock Text="资源管理器右键菜单" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                      <TextBlock Text="右键文件：用隐匣隐藏；右键空白处：打开这里隐藏的项目。Windows 11 上在“显示更多选项”里" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                    </StackPanel>
-                  </DockPanel>
-                  <StackPanel Margin="0,0,0,18">
-                    <TextBlock Text="加密数据的位置" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                    <TextBlock Text="千万不要删除或移动这里的东西，隐藏的文件都在里面" Style="{StaticResource Caption}" Margin="0,2,0,6"/>
-                    <Border CornerRadius="6" Padding="12,8" BorderThickness="1" Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}">
-                      <TextBlock x:Name="VaultPaths" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
-                    </Border>
-                  </StackPanel>
-                  <DockPanel>
-                    <ui:Button x:Name="RemoveAll" DockPanel.Dock="Right" Content="移除" VerticalAlignment="Center"/>
-                    <StackPanel Margin="0,0,16,0">
-                      <TextBlock Text="不再使用隐匣" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                      <TextBlock x:Name="RemoveHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                    </StackPanel>
-                  </DockPanel>
-                  <TextBlock x:Name="About" Style="{StaticResource Caption}" Margin="0,20,0,0" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
-                </StackPanel>
-              </StackPanel>
-            </ScrollViewer>
-          </Border>
-          <Border Grid.Row="1" Padding="24,20" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ContentDialogSeparatorBorderBrush}">
-            <UniformGrid x:Name="CardButtons" Rows="1" Margin="-4,0"/>
+    <!-- ④ 对话框和进度，盖在上面 -->
+    <Grid x:Name="Overlay" Grid.RowSpan="2" Background="{DynamicResource ContentDialogSmokeFill}" Visibility="Collapsed">
+      <Grid x:Name="Card" Width="500" MaxHeight="620" Margin="24,32,24,20" VerticalAlignment="Center" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+        <Grid CacheMode="{StaticResource Once}">
+          <Border CornerRadius="10" Margin="1" Background="{DynamicResource ContentDialogBackground}">
+            <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.28"/></Border.Effect>
           </Border>
         </Grid>
+        <Border CornerRadius="10" BorderThickness="1" Background="{DynamicResource ContentDialogBackground}" BorderBrush="{DynamicResource ContentDialogBorderBrush}">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Background="{DynamicResource ContentDialogTopOverlay}" CornerRadius="9,9,0,0">
+              <ScrollViewer x:Name="CardScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="24,22,24,22">
+                  <TextBlock x:Name="CardTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                  <TextBlock x:Name="CardText" Style="{StaticResource Body}" Margin="0,12,0,0"/>
+
+                  <!-- 选择隐藏方式 -->
+                  <StackPanel x:Name="ModePanel" Margin="0,18,0,0" Visibility="Collapsed">
+                    <RadioButton x:Name="ModeFull" AutomationProperties.Name="完整加密（推荐）" Style="{StaticResource Choice}" GroupName="Mode">
+                      <StackPanel>
+                        <TextBlock Text="完整加密（推荐）" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                        <TextBlock x:Name="ModeFullText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                      </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="ModeQuick" AutomationProperties.Name="快速隐藏" Style="{StaticResource Choice}" GroupName="Mode">
+                      <StackPanel>
+                        <TextBlock Text="快速隐藏" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                        <TextBlock x:Name="ModeQuickText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                      </StackPanel>
+                    </RadioButton>
+                    <TextBlock x:Name="ModeNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,6,0,0" Foreground="{DynamicResource SystemFillColorCautionBrush}"/>
+                  </StackPanel>
+
+                  <!-- 进度 -->
+                  <StackPanel x:Name="WorkPanel" Margin="0,18,0,0" Visibility="Collapsed">
+                    <ProgressBar x:Name="WorkBar" Maximum="1000"/>
+                    <DockPanel Margin="0,12,0,0">
+                      <TextBlock x:Name="WorkRight" DockPanel.Dock="Right" Style="{StaticResource Caption}"/>
+                      <TextBlock x:Name="WorkStage" Style="{StaticResource Caption}"/>
+                    </DockPanel>
+                    <TextBlock x:Name="WorkNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                  </StackPanel>
+
+                  <!-- 输入密码 -->
+                  <StackPanel x:Name="PasswordPanel" Margin="0,18,0,0" Visibility="Collapsed">
+                    <ContentControl x:Name="OldPass" Focusable="False" Margin="0,0,0,8"/>
+                    <StackPanel x:Name="NewPasses">
+                      <ContentControl x:Name="NewPass1" Focusable="False" Margin="0,0,0,8"/>
+                      <ContentControl x:Name="NewPass2" Focusable="False" Margin="0,0,0,0"/>
+                    </StackPanel>
+                    <DockPanel Margin="0,6,0,0" MinHeight="26">
+                      <Button x:Name="MakeLink2" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="帮我想一个" Margin="8,0,-6,0" VerticalAlignment="Top"/>
+                      <TextBlock x:Name="PasswordNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+                    </DockPanel>
+                  </StackPanel>
+
+                  <!-- 密码提示 -->
+                  <StackPanel x:Name="HintPanel" Margin="0,18,0,0" Visibility="Collapsed">
+                    <ui:TextBox x:Name="HintEdit" Height="36" MaxLength="60" PlaceholderText="比如：第一只猫的名字加上那年的年份" AutomationProperties.Name="密码提示"/>
+                    <TextBlock x:Name="HintNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,8,0,0" MinHeight="18"/>
+                  </StackPanel>
+
+                  <!-- 伪装空间里放什么 -->
+                  <StackPanel x:Name="ScenePanel" Margin="0,12,0,0" Visibility="Collapsed">
+                    <TextBlock Text="里面先放点什么" FontWeight="SemiBold" Margin="0,0,0,8" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <UniformGrid x:Name="Scenes" Columns="2" Margin="-4,0"/>
+                    <TextBlock Text="输错密码时" FontWeight="SemiBold" Margin="0,10,0,8" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <ComboBox x:Name="Tries" AutomationProperties.Name="输错密码时"/>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+            <Border Grid.Row="1" Padding="24,18" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ContentDialogSeparatorBorderBrush}">
+              <UniformGrid x:Name="CardButtons" Rows="1" Margin="-4,0"/>
+            </Border>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- ⑤ 密码生成器和密码卡预览，盖在对话框上面 -->
+    <Grid x:Name="SheetOverlay" Grid.RowSpan="2" Background="{DynamicResource ContentDialogSmokeFill}" Visibility="Collapsed">
+      <Grid x:Name="Sheet" Width="560" MaxHeight="630" Margin="24,32,24,20" VerticalAlignment="Center" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+        <Grid CacheMode="{StaticResource Once}">
+          <Border CornerRadius="10" Margin="1" Background="{DynamicResource ContentDialogBackground}">
+            <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="8" Direction="270" Opacity="0.28"/></Border.Effect>
+          </Border>
+        </Grid>
+        <Border CornerRadius="10" BorderThickness="1" Background="{DynamicResource ContentDialogBackground}" BorderBrush="{DynamicResource ContentDialogBorderBrush}">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Background="{DynamicResource ContentDialogTopOverlay}" CornerRadius="9,9,0,0">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="24,22,24,20">
+
+                  <StackPanel x:Name="MakerPanel" Visibility="Collapsed">
+                    <TextBlock Text="帮你想一个密码" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBlock Style="{StaticResource Body}" Margin="0,8,0,0" Text="挑一个顺眼的，先抄下来或打印出来，再点“使用”。忘了就没有任何找回办法。"/>
+                    <Border CornerRadius="10" Margin="0,16,0,0" Padding="20,10" Background="{DynamicResource Soft}">
+                      <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Margin="14,0,-6,0" VerticalAlignment="Center">
+                          <ui:Button x:Name="MakeAgain" Appearance="Transparent" BorderBrush="Transparent" Padding="8" ToolTip="换一个" AutomationProperties.Name="换一个" Icon="{ui:SymbolIcon ArrowSync24}"/>
+                          <ui:Button x:Name="MakeCopy" Appearance="Transparent" BorderBrush="Transparent" Padding="8" ToolTip="复制" AutomationProperties.Name="复制" Icon="{ui:SymbolIcon Copy24}"/>
+                        </StackPanel>
+                        <Grid Height="88">
+                          <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="MadeText" FontFamily="Consolas, Courier New" FontSize="23" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                            <TextBlock x:Name="MadeWords" FontSize="13" Margin="0,8,0,0" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                          </StackPanel>
+                        </Grid>
+                      </DockPanel>
+                    </Border>
+                    <DockPanel Margin="0,14,0,0">
+                      <UniformGrid x:Name="Meter" DockPanel.Dock="Left" Rows="1" Width="132" Margin="0,1,12,0" VerticalAlignment="Center">
+                        <Border Height="5" CornerRadius="2.5" Margin="0,0,3,0"/><Border Height="5" CornerRadius="2.5" Margin="0,0,3,0"/><Border Height="5" CornerRadius="2.5" Margin="0,0,3,0"/><Border Height="5" CornerRadius="2.5" Margin="0,0,3,0"/>
+                      </UniformGrid>
+                      <TextBlock x:Name="MeterText" Style="{StaticResource Caption}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <Border CornerRadius="7" Padding="3" Margin="0,18,0,0" Background="{DynamicResource ControlAltFillColorTertiaryBrush}">
+                      <UniformGrid Rows="1">
+                        <RadioButton x:Name="KindPhrase" Style="{StaticResource Segment}" GroupName="Kind" Content="好记的词组"/>
+                        <RadioButton x:Name="KindRandom" Style="{StaticResource Segment}" GroupName="Kind" Content="随机字符"/>
+                      </UniformGrid>
+                    </Border>
+                    <Grid Margin="0,16,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <TextBlock x:Name="LengthText" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                      <Slider x:Name="Length" Grid.Column="1" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1" SmallChange="1" LargeChange="1" Margin="0,0,28,0" AutomationProperties.Name="长度"/>
+                      <TextBlock x:Name="MoreText" Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                      <ui:ToggleSwitch x:Name="More" Grid.Column="3" IsChecked="True" AutomationProperties.Name="加上数字或符号"/>
+                    </Grid>
+                  </StackPanel>
+
+                  <StackPanel x:Name="PrintPanel" Visibility="Collapsed">
+                    <TextBlock Text="打印密码卡" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBlock Style="{StaticResource Body}" Margin="0,8,0,0" Text="和重要的证件放在一起，不要贴在电脑旁边，也不要拍照或存成 PDF。别用公用的打印机，它可能会留底。"/>
+                    <Border Margin="0,16,0,0" CornerRadius="4" Background="White" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1" Padding="14">
+                      <Viewbox x:Name="Paper" MaxHeight="300" Stretch="Uniform"/>
+                    </Border>
+                    <CheckBox x:Name="PrintName" IsChecked="True" Margin="0,12,0,0" Content="写明这是隐匣的密码（怕别人看懂就去掉）"/>
+                    <TextBlock x:Name="PrintNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="2,6,0,0"/>
+                  </StackPanel>
+
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+            <Border Grid.Row="1" Padding="24,18" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ContentDialogSeparatorBorderBrush}">
+              <UniformGrid x:Name="SheetButtons" Rows="1" Margin="-4,0"/>
+            </Border>
+          </Grid>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- 底部一闪而过的提示 -->
+    <Grid x:Name="Toast" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="40,0,40,28" MaxWidth="640" Opacity="0" IsHitTestVisible="False">
+      <Grid CacheMode="{StaticResource Once}">
+        <Border CornerRadius="10" Margin="1" Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}">
+          <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="4" Direction="270" Opacity="0.2"/></Border.Effect>
+        </Border>
+      </Grid>
+      <Border CornerRadius="10" Padding="16,12" BorderThickness="1" Background="{DynamicResource SolidBackgroundFillColorQuarternaryBrush}" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}">
+        <DockPanel>
+          <ui:SymbolIcon x:Name="ToastIcon" DockPanel.Dock="Left" Symbol="CheckmarkCircle24" Filled="True" FontSize="20" Margin="0,0,12,0" VerticalAlignment="Center" Foreground="{DynamicResource SystemFillColorSuccessBrush}"/>
+          <TextBlock x:Name="ToastText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+        </DockPanel>
       </Border>
     </Grid>
   </Grid>

@@ -119,7 +119,6 @@ namespace HideBox
 
     internal sealed class BlobReader : IDisposable
     {
-        readonly string path;
         readonly long count;
         readonly byte[] cipher = Blob.Take(), plain = Blob.Take(), nonce = new byte[AesGcm.NonceSize];
         FileStream file;
@@ -129,7 +128,6 @@ namespace HideBox
 
         public BlobReader(string path, byte[] key, long size)
         {
-            this.path = path;
             count = Blob.Chunks(size);
             left = size;
             try

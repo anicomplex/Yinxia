@@ -1,0 +1,13 @@
+# 批处理和 PowerShell 脚本必须是 Windows 换行；说明文件给记事本看，也用 Windows 换行
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.txt text eol=lf
+使用说明.txt text eol=crlf
+第三方许可.txt text eol=crlf
+*.ico binary
+# 源码在哪个系统上取出来都一样，编译结果才能逐字节相同
+*.cs text eol=lf
+*.xaml text eol=lf
+*.manifest text eol=lf
+*.rsp text eol=lf
+*.sh text eol=lf

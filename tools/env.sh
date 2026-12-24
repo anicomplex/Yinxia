@@ -8,7 +8,7 @@ export LC_ALL=C.UTF-8 LANG=C.UTF-8
 export WINEPREFIX=$SP/wp WINEARCH=win64 WINEDEBUG=-all DISPLAY=:77
 export WS=/usr/lib/wine/wineserver64
 export REF=$SP/dl/ref48/build/.NETFramework/v4.8
-export CSC=$(ls -d /usr/lib/dotnet/sdk/*/Roslyn/bincore/csc.dll 2>/dev/null | tail -1)
+export CSC=$SP/dl/roslyn/tasks/netcore/bincore/csc.dll
 export ET="Z:${SP//\//\\}\\t\\EngineTests.exe"
 command -v Xvfb >/dev/null && ! pgrep -f "Xvfb :77" >/dev/null && (Xvfb :77 -screen 0 2400x1600x24 >/dev/null 2>&1 &)
 [ "$(id -u)" = 0 ] && mkdir -p /run/user/0 && chmod 700 /run/user/0

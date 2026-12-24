@@ -1,14 +1,16 @@
-// 主窗口的全部逻辑。外观在 ui.xaml，真正动文件的代码在 Engine.cs。
+// 主窗口：解锁、列表、隐藏和打开、退出。外观在 ui.xaml 和 Look.cs，设置页在 Settings.cs，真正动文件的代码在 Engine.cs。
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -18,159 +20,24 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
-using Microsoft.Win32;
-using Wpf.Ui.Appearance;
 using Ui = Wpf.Ui.Controls;
 
 namespace HideBox
 {
-    // 列表里的一行。
-    internal sealed class Row
-    {
-        public Item Item { get; private set; }
-        public string Name { get; private set; }
-        public string Path { get; private set; }
-        public string Detail { get; private set; }
-        public string Status { get; private set; }
-        public string MainAction { get; private set; }
-        public bool Attention { get; private set; }
-        public Ui.SymbolRegular Icon { get; private set; }
-        public Brush Tint { get; private set; }
-        public Brush Tile { get; private set; }
-
-        public Row(Item it)
-        {
-            Item = it;
-            Name = it.Name;
-            Path = it.Path;
-            bool open = it.State == ItemState.Open;
-            bool hidden = it.State == ItemState.Hidden || it.State == ItemState.Purging;
-            Detail = Fs.Parent(it.Path) + "  ·  " + (it.IsDir ? it.Files.ToString("N0") + " 个文件  ·  " : "") + Text.Size(it.Bytes)
-                + "  ·  " + (it.Mode == HideMode.Full ? "完整加密" : "快速隐藏");
-            Status = open ? "已打开，别人能看到" : "上次没做完";
-            MainAction = open ? "重新隐藏" : hidden ? "打开" : "继续";
-            Attention = !hidden;
-            object[] kind = KindOf(it, open);
-            Icon = (Ui.SymbolRegular)kind[0];
-            Tint = Paint((int)kind[1], 255);
-            Tile = Paint((int)kind[1], 34);
-        }
-
-        // 按类型区分图标和颜色，一眼能认出来。
-        static readonly object[][] kinds =
-        {
-            new object[] { Ui.SymbolRegular.Image24, 0x0E9F8E, " .jpg .jpeg .png .gif .bmp .webp .heic .tif .tiff .raw .psd .svg " },
-            new object[] { Ui.SymbolRegular.Video24, 0x8B5CF6, " .mp4 .mkv .avi .mov .wmv .flv .m4v .webm .ts .rmvb .rm .vob " },
-            new object[] { Ui.SymbolRegular.MusicNote224, 0xEC4899, " .mp3 .flac .wav .m4a .aac .ogg .wma .ape " },
-            new object[] { Ui.SymbolRegular.FolderZip24, 0xA9731B, " .zip .rar .7z .tar .gz .iso " },
-            new object[] { Ui.SymbolRegular.DocumentPdf24, 0xE5484D, " .pdf " },
-            new object[] { Ui.SymbolRegular.DocumentTable24, 0x1E9E54, " .xls .xlsx .csv .et " },
-            new object[] { Ui.SymbolRegular.SlideText24, 0xEA6A1F, " .ppt .pptx .dps " },
-            new object[] { Ui.SymbolRegular.DocumentText24, 0x3B82F6, " .doc .docx .txt .md .rtf .wps " },
-            new object[] { Ui.SymbolRegular.AppGeneric24, 0x64748B, " .exe .msi .lnk " }
-        };
-
-        static object[] KindOf(Item it, bool open)
-        {
-            if (it.IsDir) return new object[] { open ? Ui.SymbolRegular.FolderOpen24 : Ui.SymbolRegular.Folder24, 0xDB9A0B };
-            string ext = " " + System.IO.Path.GetExtension(it.Name).ToLowerInvariant() + " ";
-            return kinds.FirstOrDefault(k => ext.Length > 2 && ((string)k[2]).Contains(ext)) ?? new object[] { Ui.SymbolRegular.Document24, 0x64748B };
-        }
-
-        static Brush Paint(int rgb, byte alpha)
-        {
-            SolidColorBrush b = new SolidColorBrush(Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
-            b.Freeze();
-            return b;
-        }
-    }
-
-    // 密码输入框。用 Windows 原生密码框：不经过输入法，不能复制，没有撤销记录。加上占位文字和“按住显示”。
-    internal sealed class SecretBox
-    {
-        readonly PasswordBox box = new PasswordBox();
-        readonly TextBlock plain = new TextBlock();
-        public event Action Changed, Enter;
-
-        public string Text { get { return box.Password; } }
-
-        public SecretBox(ContentControl slot, string placeholder)
-        {
-            box.Height = 36;
-            box.MaxLength = 200;
-            box.PasswordChar = '●';
-            box.Padding = new Thickness(11, 0, 42, 0);
-            box.VerticalAlignment = VerticalAlignment.Stretch;      // 界面库的模板用它决定边框的高度
-            box.VerticalContentAlignment = VerticalAlignment.Center;
-            box.FocusVisualStyle = null;                            // 有底边的主题色就够了
-            InputMethod.SetIsInputMethodEnabled(box, false);
-            System.Windows.Automation.AutomationProperties.SetName(box, placeholder);
-
-            TextBlock hint = new TextBlock();
-            hint.Text = placeholder;
-            hint.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
-            plain.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
-            plain.TextTrimming = TextTrimming.CharacterEllipsis;
-            plain.Visibility = Visibility.Collapsed;
-            foreach (TextBlock t in new[] { hint, plain })
-            {
-                t.Margin = new Thickness(13, 0, 44, 0);
-                t.VerticalAlignment = VerticalAlignment.Center;
-                t.IsHitTestVisible = false;
-            }
-
-            Ui.SymbolIcon icon = new Ui.SymbolIcon();
-            icon.Symbol = Ui.SymbolRegular.Eye24;
-            icon.FontSize = 16;
-            icon.SetResourceReference(Ui.IconElement.ForegroundProperty, "TextFillColorSecondaryBrush");
-            Border eye = new Border();
-            eye.Child = icon;
-            eye.Width = 32; eye.Height = 28;
-            eye.Margin = new Thickness(0, 0, 4, 0);
-            eye.HorizontalAlignment = HorizontalAlignment.Right;
-            eye.Background = Brushes.Transparent;
-            eye.Cursor = Cursors.Hand;
-            eye.ToolTip = "按住显示密码";
-            eye.Visibility = Visibility.Collapsed;
-            eye.MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e) { e.Handled = true; if (eye.CaptureMouse()) Reveal(true); };
-            eye.MouseLeftButtonUp += delegate { eye.ReleaseMouseCapture(); };
-            eye.LostMouseCapture += delegate { Reveal(false); };
-
-            box.PasswordChanged += delegate
-            {
-                bool any = box.Password.Length > 0;
-                hint.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-                eye.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-                if (Changed != null) Changed();
-            };
-            box.KeyUp += delegate { if (Changed != null) Changed(); };       // 大写锁定可能变了
-            box.KeyDown += delegate (object s, KeyEventArgs e) { if (e.Key == Key.Enter && Enter != null) { e.Handled = true; Enter(); } };
-
-            Grid g = new Grid();
-            g.Children.Add(box); g.Children.Add(hint); g.Children.Add(plain); g.Children.Add(eye);
-            slot.Content = g;
-        }
-
-        void Reveal(bool on)
-        {
-            plain.Text = on ? box.Password : "";
-            plain.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            if (on) { box.Foreground = Brushes.Transparent; box.CaretBrush = Brushes.Transparent; }
-            else { box.ClearValue(Control.ForegroundProperty); box.ClearValue(PasswordBox.CaretBrushProperty); }
-        }
-
-        public void Clear() { box.Clear(); }
-        public void Focus() { box.Focus(); box.SelectAll(); }
-    }
-
-    internal sealed class MainWindow
+    internal sealed partial class MainWindow
     {
         public readonly Window Window;
 
         readonly SecretBox pass1, pass2, oldPass, newPass1, newPass2;
+        readonly Dialog card, sheet;                // 对话框；生成密码和打印预览单独一层，能盖在对话框上面
+        readonly BoxLogo lockLogo = new BoxLogo(76, true), addLogo = new BoxLogo(112, false), emptyLogo = new BoxLogo(104, true), dropLogo = new BoxLogo(112, true);
+        readonly ObservableCollection<Row> rows = new ObservableCollection<Row>();
         readonly DispatcherTimer settle = new DispatcherTimer();
-        Session session;                    // null 表示锁着
+        Session session;                    // 正在用的空间，null 表示锁着
+        Session outer;                      // 正在布置伪装空间时，真实空间在这里等着
         List<string> asks;                  // 右键菜单、拖放、命令行传来的请求，格式见 Program.Parse
+        string view;                        // 现在显示的是哪一页
+        int wrong;                          // 连续输错了几次密码
         bool creating, busy, leaving, ending, closeLater;
         Op working;                         // 正在后台做的操作
         Task job;
@@ -178,19 +45,27 @@ namespace HideBox
         public MainWindow(Application app, List<string> asks)
         {
             this.asks = asks;
+            Look.Load();
+            Maker.Load(Encoding.UTF8.GetString(Program.Resource("words.txt")));
             Wpf.Ui.Markup.ThemesDictionary theme = new Wpf.Ui.Markup.ThemesDictionary();
-            theme.Theme = SystemTheme();
+            theme.Theme = Look.Theme();
             app.Resources.MergedDictionaries.Add(theme);
             app.Resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
             using (MemoryStream m = new MemoryStream(Program.Resource("ui.xaml"))) Window = (Window)XamlReader.Load(m);
             app.MainWindow = Window;
 
-            BitmapFrame icon = BitmapFrame.Create(new MemoryStream(Program.Resource("icon.ico")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-            Window.Icon = icon;
-            Ui.ImageIcon small = new Ui.ImageIcon();
-            small.Source = icon.Decoder.Frames.FirstOrDefault(f => f.PixelWidth == 32) ?? icon;
-            Get<Ui.TitleBar>("Bar").Icon = small;
+            Window.Icon = BitmapFrame.Create(new MemoryStream(Program.Resource("icon.ico")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            Get<ContentControl>("BarLogo").Content = new BoxLogo(16, true);
             Window.TaskbarItemInfo = new TaskbarItemInfo();
+            Get<ContentControl>("LockLogo").Content = lockLogo;
+            Get<ContentControl>("AddLogo").Content = addLogo;
+            Get<ContentControl>("EmptyLogo").Content = emptyLogo;
+            Get<ContentControl>("DropLogo").Content = dropLogo;
+            Get<ItemsControl>("List").ItemsSource = rows;
+
+            Action moved = delegate { if (session == null && !card.IsOpen && !sheet.IsOpen) pass1.Focus(); Drift(); };
+            card = new Dialog(Get<FrameworkElement>("Overlay"), Get<FrameworkElement>("Card"), Get<FrameworkElement>("CardButtons"), moved);
+            sheet = new Dialog(Get<FrameworkElement>("SheetOverlay"), Get<FrameworkElement>("Sheet"), Get<FrameworkElement>("SheetButtons"), moved);
 
             pass1 = new SecretBox(Get<ContentControl>("Pass1"), "密码");
             pass2 = new SecretBox(Get<ContentControl>("Pass2"), "再输入一次");
@@ -200,41 +75,56 @@ namespace HideBox
             pass1.Changed += delegate { LockNote(null); };
             pass1.Enter += delegate { if (creating && pass2.Text.Length == 0) pass2.Focus(); else Do(EnterPassword); };
             pass2.Enter += delegate { Do(EnterPassword); };
+            Get<UIElement>("HintBox").KeyDown += delegate (object s, KeyEventArgs e) { if (e.Key == Key.Enter) { e.Handled = true; Do(EnterPassword); } };
             newPass1.Changed += delegate { bool weak; Note("PasswordNote", newPass1.Text.Length == 0 ? "" : Strength(newPass1.Text, out weak), false); };
 
             OnClick("LockButton", delegate { Do(EnterPassword); });
+            OnClick("HintLink", ShowHint);
+            OnClick("ForgotLink", delegate { Do(Forgot); });
+            OnClick("BackLink", delegate { ShowLock(false); });
+            OnClick("MakeLink", delegate { UseMade(pass1, pass2, "LockNote"); });
+            OnClick("MakeLink2", delegate { UseMade(newPass1, newPass2, "PasswordNote"); });
             OnClick("LockNowButton", delegate { Do(Lock); });
-            OnClick("SettingsButton", delegate { Do(Settings); });
-            OnClick("HideAll", delegate { Do(async delegate { if (await HideOpen()) Toast("都藏好了，原位置看不到它们了"); }); });
+            OnClick("SettingsButton", delegate { Settings(); Get<ScrollViewer>("SettingsScroll").ScrollToTop(); GoTo("SettingsView", 28, 0); });
+            OnClick("BackButton", delegate { GoTo("MainView", -28, 0); });
+            OnClick("VisitSeen", delegate { Do(VisitSeen); });
+            OnClick("ArrangeDone", delegate { Do(Arranged); });
+            OnClick("HideAll", delegate { Do(async delegate { if (await HideOpen(session)) { addLogo.Act(true); Toast("都藏好了，原位置看不到它们了"); } }); });
             foreach (string b in new[] { "AddFolder", "AddFolder2" }) OnClick(b, delegate { Pick(true); });
             foreach (string b in new[] { "AddFile", "AddFile2" }) OnClick(b, delegate { Pick(false); });
-            OnClick("ChangePassword", delegate { next = ChangePassword; Answer(0); });
-            OnClick("RemoveAll", delegate { next = Remove; Answer(0); });
-            Get<ToggleButton>("MenuSwitch").Click += delegate { ToggleMenu(); };
             Get<ItemsControl>("List").AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(RowClick));
+            SetUpDialogs();
 
+            meter.Interval = TimeSpan.FromSeconds(3);
+            meter.Tick += delegate { Measure(); };
             settle.Interval = TimeSpan.FromMilliseconds(400);       // 一次选中多个文件时，请求是一个一个到的，等齐了再处理
             settle.Tick += delegate { settle.Stop(); Next(); };
 
-            Window.PreviewKeyDown += KeyDown;
+            FrameworkElement art = Get<FrameworkElement>("AddArt");
+            art.SizeChanged += delegate { art.Clip = new RectangleGeometry(new Rect(art.RenderSize), 12, 12); };        // 装饰的圆不能超出圆角
+
+            Window.PreviewKeyDown += delegate (object s, KeyEventArgs e) { if (!sheet.Key(e)) card.Key(e); };
             Window.DragEnter += DragOver;
             Window.DragOver += DragOver;
             Window.DragLeave += delegate (object s, DragEventArgs e)
             {
                 Point p = e.GetPosition(Window);
-                if (p.X <= 0 || p.Y <= 0 || p.X >= Window.ActualWidth || p.Y >= Window.ActualHeight) Show("DropHint", false);
+                if (p.X <= 0 || p.Y <= 0 || p.X >= Window.ActualWidth || p.Y >= Window.ActualHeight) DropHint(false);
             };
             Window.Drop += Drop;
             Window.Closing += Closing;
             Window.SourceInitialized += delegate
             {
                 HwndSource.FromHwnd(new WindowInteropHelper(Window).Handle).AddHook(Hook);
-                ApplyTheme();
+                Look.Apply(Window);
             };
-            Window.Loaded += delegate { Shell.RepairMenu(); pass1.Focus(); };
+            Window.Loaded += delegate { Shell.RepairMenu(); pass1.Focus(); Drift(); };
+            Window.Activated += delegate { Drift(); };
+            Window.Deactivated += delegate { Drift(); };
+            Window.StateChanged += delegate { Drift(); };
             app.SessionEnding += delegate { Shutdown(); };
 
-            ShowLock();
+            ShowLock(false);
         }
 
         // ==================== 小工具 ====================
@@ -260,129 +150,133 @@ namespace HideBox
 
         static string Quote(string s) { return "“" + s + "”"; }
 
-        // 淡入，稍微往上移。
-        static void FadeIn(UIElement e, double rise)
+        // ==================== 切换页面、换配色 ====================
+
+        // dx、dy：从哪个方向移进来。
+        void GoTo(string name, double dx, double dy)
         {
-            Duration d = new Duration(TimeSpan.FromMilliseconds(180));
-            e.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, d));
-            TranslateTransform t = new TranslateTransform();
-            e.RenderTransform = t;
-            DoubleAnimation up = new DoubleAnimation(rise, 0, d);
-            up.EasingFunction = new CubicEase();
-            up.Completed += delegate
-            {
-                AdornerLayer l = AdornerLayer.GetAdornerLayer(e);       // 键盘焦点框是动画途中定的位，停下来后重新对齐
-                if (l != null) l.Update();
-            };
-            t.BeginAnimation(TranslateTransform.YProperty, up);
+            foreach (string v in new[] { "LockView", "MainView", "SettingsView" }) Show(v, v == name);
+            view = name;
+            Motion.Enter(Get<UIElement>(name == "LockView" ? "LockCard" : name), dx, dy, 280, 0);
+            Drift();
+            if (name == "MainView") Refresh();
         }
 
-        // ==================== 主题 ====================
+        // 锁定页背景上的三团光慢慢地飘。看不到窗口、开着对话框、或者正在用别的程序时停下。
+        readonly List<AnimationClock> drift = new List<AnimationClock>();
+        readonly DispatcherTimer meter = new DispatcherTimer();
+        TimeSpan spent;         // 上次量的时候，一共用了多少处理器时间
+        bool costly;
 
-        static ApplicationTheme SystemTheme()
+        void Drift()
         {
-            if (SystemParameters.HighContrast) return ApplicationTheme.HighContrast;
-            object light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
-            return object.Equals(light, 0) ? ApplicationTheme.Dark : ApplicationTheme.Light;
+            bool on = Motion.Endless && !costly && view == "LockView" && !card.IsOpen && !sheet.IsOpen && Window.IsActive && Window.WindowState != WindowState.Minimized;
+            if (on != meter.IsEnabled) { spent = TimeSpan.Zero; meter.IsEnabled = on; }
+            if (on && drift.Count == 0)
+                for (int i = 0; i < 6; i++)
+                {
+                    TranslateTransform t = Get<UIElement>("Spot" + i / 2).RenderTransform as TranslateTransform;
+                    if (t == null || t.IsFrozen) Get<UIElement>("Spot" + i / 2).RenderTransform = t = new TranslateTransform();
+                    DoubleAnimation a = new DoubleAnimation(0, new double[] { 120, 90, -140, -80, -90, 130 }[i], TimeSpan.FromSeconds(9 + i * 1.7));
+                    a.AutoReverse = true;
+                    a.RepeatBehavior = RepeatBehavior.Forever;
+                    a.EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut };
+                    Timeline.SetDesiredFrameRate(a, 30);
+                    AnimationClock c = a.CreateClock();
+                    t.ApplyAnimationClock(i % 2 == 0 ? TranslateTransform.XProperty : TranslateTransform.YProperty, c);
+                    drift.Add(c);
+                }
+            foreach (AnimationClock c in drift) if (on) c.Controller.Resume(); else c.Controller.Pause();
         }
 
-        static void ApplyTheme() { ApplicationThemeManager.Apply(SystemTheme(), Ui.WindowBackdropType.Mica, true); }
+        // 没有真显卡时（虚拟机、远程桌面），一直动着很费处理器。量一量，超过一个核心的四分之一就不再动了。
+        void Measure()
+        {
+            TimeSpan now;
+            using (Process p = Process.GetCurrentProcess()) now = p.TotalProcessorTime;
+            if (spent != TimeSpan.Zero && !busy && (now - spent).TotalSeconds > meter.Interval.TotalSeconds / 4) { costly = true; Drift(); }
+            spent = busy ? TimeSpan.Zero : now;
+        }
+
+        // 换配色或明暗：新的样子从 from 这个控件开始，像水波一样铺开。
+        void Restyle(FrameworkElement from, Action change)
+        {
+            Grid root = Get<Grid>("Root");
+            Point at = from.TranslatePoint(new Point(from.ActualWidth / 2, from.ActualHeight / 2), root);
+            Image old = Motion.On ? Snapshot(root) : null;
+            change();
+            Look.Save();
+            Look.Apply(Window);
+            if (old == null) return;
+            Grid.SetRowSpan(old, 2);
+            Panel.SetZIndex(old, 9);
+            root.Children.Add(old);
+            EllipseGeometry hole = new EllipseGeometry(at, 0, 0);
+            old.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(root.RenderSize)), hole);
+            double x = Math.Max(at.X, root.ActualWidth - at.X), y = Math.Max(at.Y, root.ActualHeight - at.Y), far = Math.Sqrt(x * x + y * y);
+            Motion.Run(hole, EllipseGeometry.RadiusXProperty, 0, far, 560, 0, Motion.Slow, null);
+            Motion.Run(hole, EllipseGeometry.RadiusYProperty, 0, far, 560, 0, Motion.Slow, delegate { root.Children.Remove(old); });
+        }
+
+        Image Snapshot(FrameworkElement e)
+        {
+            Matrix m = PresentationSource.FromVisual(e).CompositionTarget.TransformToDevice;
+            Rect all = new Rect(e.RenderSize);
+            RenderTargetBitmap b = new RenderTargetBitmap((int)Math.Ceiling(all.Width * m.M11), (int)Math.Ceiling(all.Height * m.M22), 96 * m.M11, 96 * m.M22, PixelFormats.Pbgra32);
+            SolidColorBrush solid = Window.Background as SolidColorBrush;
+            if (solid == null || solid.Color.A < 255) solid = (SolidColorBrush)Window.FindResource("SolidBackgroundFillColorBaseBrush");      // 窗口的背景是透明的（系统画的云母），补上底色
+            DrawingVisual back = new DrawingVisual();
+            using (DrawingContext c = back.RenderOpen()) c.DrawRectangle(solid, null, all);
+            b.Render(back);
+            b.Render(e);
+            Image i = new Image();
+            i.Source = b;
+            i.Width = all.Width; i.Height = all.Height;
+            i.Stretch = Stretch.Fill;
+            i.HorizontalAlignment = HorizontalAlignment.Left;
+            i.VerticalAlignment = VerticalAlignment.Top;
+            i.IsHitTestVisible = false;
+            return i;
+        }
 
         IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
         {
             // 系统切换了亮色/暗色，或者换了主题色
             if (msg == 0x31A || msg == 0x320 || (msg == 0x1A && l != IntPtr.Zero && Marshal.PtrToStringUni(l) == "ImmersiveColorSet"))
-                Window.Dispatcher.BeginInvoke(new Action(ApplyTheme));
+                Window.Dispatcher.BeginInvoke(new Action(delegate { Look.Apply(Window); }));
             return IntPtr.Zero;
         }
 
         // ==================== 对话框与进度 ====================
 
-        TaskCompletionSource<int> answer;       // 正在等用户回答
-        Func<Task<bool>> accept;                // 点第一个按钮时先检查，返回 false 则不关闭
-        int escape;                             // 按 Esc 相当于点哪个按钮
-        Func<Task> next;                        // 设置窗口关掉之后接着做什么
+        static readonly string[] panels = { "ModePanel", "WorkPanel", "PasswordPanel", "HintPanel", "ScenePanel" };
 
-        static readonly string[] panels = { "ModePanel", "WorkPanel", "PasswordPanel", "SettingsPanel" };
-
-        void OpenCard(string title, string text, string panel)
+        // which：要显示的部分，用空格隔开。
+        void OpenCard(string title, string text, string which)
         {
             SetText("CardTitle", title);
             SetText("CardText", text ?? "");
             Show("CardText", !string.IsNullOrEmpty(text));
-            foreach (string p in panels) Show(p, p == panel);
-            Get<UniformGrid>("CardButtons").Children.Clear();
-            if (Get<UIElement>("Overlay").Visibility == Visibility.Visible) return;
-            Show("Overlay", true);
-            Get<UIElement>("Overlay").BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(120))));
-            FadeIn(Get<UIElement>("Card"), 12);
-        }
-
-        void CloseCard()
-        {
-            Show("Overlay", false);
-            if (session == null) pass1.Focus();
-        }
-
-        Ui.Button AddButton(string text, bool primary, Action click)
-        {
-            Ui.Button b = new Ui.Button();
-            b.Content = text;
-            b.Appearance = primary ? Ui.ControlAppearance.Primary : Ui.ControlAppearance.Secondary;
-            b.HorizontalAlignment = HorizontalAlignment.Stretch;
-            b.Margin = new Thickness(4, 0, 4, 0);
-            b.Click += delegate { click(); };
-            Get<UniformGrid>("CardButtons").Children.Add(b);
-            return b;
+            foreach (string p in panels) Show(p, (which ?? "").Split(' ').Contains(p));
+            Get<ScrollViewer>("CardScroll").ScrollToTop();
+            card.Open();
         }
 
         // 问用户一个问题，返回点了第几个按钮。第一个是主要按钮，最后一个对应 Esc。
-        Task<int> Ask(string title, string text, params string[] buttons) { return AskWith(title, text, null, null, buttons); }
+        Task<int> Ask(string title, string text, params string[] buttons) { return AskWith(title, text, null, null, null, buttons); }
 
-        Task<int> AskWith(string title, string text, string panel, Func<Task<bool>> check, params string[] buttons)
+        // 第一个按钮是安全的选择，按 Esc 也算它。
+        Task<int> AskSafe(string title, string text, params string[] buttons)
         {
-            OpenCard(title, text, panel);
-            answer = new TaskCompletionSource<int>();
-            accept = check;
-            escape = buttons.Length - 1;
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                int n = i;
-                Ui.Button b = AddButton(buttons[i], i == 0, delegate { Answer(n); });
-                if (i == 0 && panel == null) b.Loaded += delegate { b.Focus(); };
-            }
-            if (panel != null) Window.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(delegate
-            {
-                if (panel == "PasswordPanel") oldPass.Focus(); else Get<FrameworkElement>(panel).MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
-            }));
-            return answer.Task;
+            Task<int> t = Ask(title, text, buttons);
+            card.Escape = 0;
+            return t;
         }
 
-        async void Answer(int i)
+        Task<int> AskWith(string title, string text, string which, Action focus, Func<Task<bool>> check, params string[] buttons)
         {
-            TaskCompletionSource<int> a = answer;
-            if (a == null) return;
-            if (i == 0 && accept != null)
-            {
-                UIElement buttons = Get<UIElement>("CardButtons");
-                if (!buttons.IsEnabled) return;
-                buttons.IsEnabled = false;
-                bool ok;
-                try { ok = await accept(); }
-                finally { buttons.IsEnabled = true; }
-                if (!ok || answer != a) return;
-            }
-            answer = null;
-            accept = null;
-            CloseCard();
-            a.SetResult(i);
-        }
-
-        void KeyDown(object sender, KeyEventArgs e)
-        {
-            if (answer == null || Get<UIElement>("Overlay").Visibility != Visibility.Visible) return;
-            if (e.Key == Key.Escape) { e.Handled = true; Answer(escape); }
-            else if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Ui.Button)) { e.Handled = true; Answer(0); }
+            OpenCard(title, text, which);
+            return card.Ask(focus, check, buttons);
         }
 
         // 在后台做一件事，期间显示进度。不抛异常，出错时把异常返回。
@@ -404,7 +298,7 @@ namespace HideBox
                     if ((DateTime.Now - began).TotalMilliseconds < 250) return;     // 一眨眼就做完的，不闪一下窗口
                     OpenCard(title, null, "WorkPanel");
                     SetText("WorkNote", "");
-                    cancel = AddButton("取消", false, delegate { op.Cancel = true; });
+                    cancel = card.Add("取消", false, delegate { op.Cancel = true; });
                 }
                 long total = op.Total, done = Math.Min(op.Done, total);
                 if (total != lastTotal) { lastTotal = total; moving = DateTime.Now; }
@@ -432,7 +326,7 @@ namespace HideBox
             Native.SetThreadExecutionState(0x80000000);
             t.Stop();
             task.ProgressState = TaskbarItemProgressState.None;
-            if (cancel != null) CloseCard();
+            if (cancel != null) card.Close();
             if (op.Warnings.Count > 0) await Ask("请注意", string.Join("\n\n", op.Warnings.Distinct().ToArray()), "知道了");
             return error;
         }
@@ -484,31 +378,62 @@ namespace HideBox
         {
             SetText("ToastText", text);
             UIElement t = Get<UIElement>("Toast");
-            t.Visibility = Visibility.Visible;
             DoubleAnimationUsingKeyFrames a = new DoubleAnimationUsingKeyFrames();
-            a.KeyFrames.Add(new LinearDoubleKeyFrame(0, TimeSpan.Zero));
-            a.KeyFrames.Add(new LinearDoubleKeyFrame(1, TimeSpan.FromMilliseconds(150)));
-            a.KeyFrames.Add(new LinearDoubleKeyFrame(1, TimeSpan.FromMilliseconds(4000)));
-            a.KeyFrames.Add(new LinearDoubleKeyFrame(0, TimeSpan.FromMilliseconds(4400)));
+            a.FillBehavior = FillBehavior.Stop;
+            foreach (double[] k in new[] { new double[] { 0, 0 }, new double[] { 160, 1 }, new double[] { 4000, 1 }, new double[] { 4400, 0 } })
+                a.KeyFrames.Add(new LinearDoubleKeyFrame(k[1], TimeSpan.FromMilliseconds(k[0])));
             t.BeginAnimation(UIElement.OpacityProperty, a);
+            TranslateTransform up = new TranslateTransform();
+            t.RenderTransform = up;
+            if (!Motion.On) return;
+            Motion.Run(up, TranslateTransform.YProperty, 36, 0, 380, 0, Motion.Spring, null);
+            Motion.Scale(Get<UIElement>("ToastIcon"), 0.2, 1, 480, Motion.Spring, null);
         }
 
         // ==================== 解锁 ====================
 
-        void ShowLock()
+        // fresh：不解锁原来的，另建一个新的保险箱。
+        void ShowLock(bool fresh)
         {
-            creating = !Session.AnyVault();
+            creating = fresh || !Session.AnyVault();
             pass1.Clear(); pass2.Clear();
+            Get<TextBox>("HintBox").Text = "";
             SetText("LockTitle", creating ? "设置密码" : "已锁定");
             Get<ContentControl>("LockButton").Content = creating ? "开始使用" : "解锁";
-            Show("Pass2", creating);
-            Show("LockWarning", creating);
+            foreach (string n in new[] { "NewPanel", "MakeLink", "LockWarning" }) Show(n, creating);
+            pass1.Label = creating ? "密码（至少 6 位）" : "密码";
+            Show("HintLink", !creating && Session.Hint().Length > 0);
+            Show("ForgotLink", !creating);
+            Show("BackLink", fresh);
+            Show("LockLinks", !creating || fresh);
+            Show("HintCard", false);
             LockHint();
             LockNote(null);
-            Show("MainView", false);
-            Show("LockView", true);
-            FadeIn(Get<UIElement>("LockView"), 8);
+            Get<UIElement>("LockView").Opacity = 1;
+            GoTo("LockView", 0, 14);
+            lockLogo.Open(false);
             pass1.Focus();
+        }
+
+        // 密码提示：点了才显示，输错一次之后自动显示。
+        void ShowHint()
+        {
+            if (Get<UIElement>("HintCard").Visibility == Visibility.Visible) return;
+            string hint = Session.Hint();
+            if (hint.Length == 0) return;
+            SetText("HintShown", "提示：" + hint);
+            Show("HintCard", true);
+            Show("HintLink", false);
+            Motion.Enter(Get<UIElement>("HintCard"), 0, -8, 220, 0);
+        }
+
+        async Task Forgot()
+        {
+            string hint = Session.Hint();
+            string text = "密码没有保存在任何地方，所以没有办法找回，重装隐匣也不行。\n\n" + (hint.Length > 0 ? "你留过提示：" + hint + "\n\n" : "")
+                + "再想想：大小写对不对，中间有没有空格，是不是常用的另一个。打印过密码卡的话，找找它放在哪儿。\n\n"
+                + "实在想不起来，可以另建一个新的保险箱，从头开始用。原来的不会动，以后想起了密码，照样能打开。";
+            if (await AskSafe("忘了密码？", text, "再试试", "另建一个新的") == 1) ShowLock(true);
         }
 
         void LockHint()
@@ -544,9 +469,10 @@ namespace HideBox
 
         async Task EnterPassword()
         {
-            string pw = pass1.Text;
+            string pw = pass1.Text, hint = Get<TextBox>("HintBox").Text.Trim();
             if (creating && pw.Length < 6) { LockNote("密码至少要 6 位"); pass1.Focus(); return; }
             if (creating && pw != pass2.Text) { LockNote("两次输入的密码不一样"); pass2.Focus(); return; }
+            if (creating && hint.IndexOf(pw, StringComparison.OrdinalIgnoreCase) >= 0) { LockNote("提示里写着密码。它谁都能看到，换个说法吧"); Get<UIElement>("HintBox").Focus(); return; }
             if (pw.Length == 0) { LockNote("请输入密码"); pass1.Focus(); return; }
 
             Session s = null;
@@ -557,7 +483,7 @@ namespace HideBox
                     op.Stage = "正在用临时文件做一遍安全自检";
                     SelfCheck.Run(new Volume(Volume.RootOf(Places.ProfileBase)));
                     op.Stage = "正在创建保险箱";
-                    s = Session.Create(pw);
+                    s = Session.Create(pw, hint);
                 });
                 if (e != null) { await Ask("没能开始", Explain(e), "知道了"); return; }
             }
@@ -566,35 +492,55 @@ namespace HideBox
                 ButtonBase b = Get<ButtonBase>("LockButton");
                 b.IsEnabled = false;
                 b.Content = "正在解锁…";
+                Ring(true);
                 Exception bad = null;
-                try { s = await Task.Run(delegate { return Session.Unlock(pw); }); }
+                int n = wrong + 1;
+                try { s = await Task.Run(delegate { return Session.Unlock(pw, n); }); }
                 catch (Exception e) { bad = e; }
+                Ring(false);
                 b.IsEnabled = true;
                 b.Content = "解锁";
                 if (bad != null) { LockNote(Explain(bad)); return; }
-                if (s == null) { LockNote("密码不对，请再试一次"); Shake(); pass1.Focus(); return; }
+                if (s == null)
+                {
+                    wrong = n;
+                    LockNote("密码不对，请再试一次");
+                    Motion.Shake(Get<UIElement>("Pass1"));
+                    Motion.Shake(lockLogo);
+                    ShowHint();
+                    pass1.Focus();
+                    return;
+                }
             }
 
+            wrong = 0;
             session = s;
-            session.FirstUse = SelfCheck.Run;
-            session.BeforeMove = Shell.LeaveFolder;
+            Prepare(s);
             pass1.Clear(); pass2.Clear();
-            Show("LockView", false);
-            Show("MainView", true);
-            Refresh();
-            FadeIn(Get<UIElement>("MainView"), 8);
+            lockLogo.Open(true);
+            await Motion.Wait(300);
+            Motion.Fade(Get<UIElement>("LockView"), 1, 0, 170, 0, null);
+            Motion.Scale(Get<UIElement>("LockCard"), 1, 1.07, 170, Motion.In, null);
+            await Motion.Wait(150);
+            rows.Clear();
+            GoTo("MainView", 0, 14);
             if (session.Problems.Count > 0) await Ask("有的磁盘没能打开", string.Join("\n\n", session.Problems.ToArray()), "知道了");
+            await CheckVisits();
             await Finish();
         }
 
-        void Shake()
+        static void Prepare(Session s)
         {
-            DoubleAnimationUsingKeyFrames a = new DoubleAnimationUsingKeyFrames();
-            double[] x = { 0, -8, 8, -5, 5, 0 };
-            for (int i = 0; i < x.Length; i++) a.KeyFrames.Add(new LinearDoubleKeyFrame(x[i], TimeSpan.FromMilliseconds(i * 55)));
-            TranslateTransform t = new TranslateTransform();
-            Get<UIElement>("Pass1").RenderTransform = t;
-            t.BeginAnimation(TranslateTransform.XProperty, a);
+            s.FirstUse = SelfCheck.Run;
+            s.BeforeMove = Shell.LeaveFolder;
+        }
+
+        // 解锁时绕着标志转的圈。
+        void Ring(bool on)
+        {
+            UIElement r = Get<UIElement>("LockRing");
+            Motion.Fade(r, r.Opacity, on ? 1 : 0, 160, 0, null);
+            Motion.Spin(Get<RotateTransform>("LockTurn"), on);
         }
 
         // 上次断电、死机或关机时没做完的，接着做完。
@@ -612,20 +558,84 @@ namespace HideBox
 
         // ==================== 列表 ====================
 
+        // 让列表和实际情况一致。没变的行原样留着，只有变了的才动，所以焦点和动画都不会断。
         void Refresh()
         {
             if (session == null) return;
+            if (view == "SettingsView") { Settings(); return; }
             List<Item> items = session.Items;
-            Get<ItemsControl>("List").ItemsSource = items.Select(i => new Row(i)).ToList();
             bool any = items.Count > 0;
-            Show("Empty", !any);
             Show("AddBar", any);
             Show("ListScroll", any);
-            SetText("Count", any ? items.Count.ToString() : "");
+            Show("CountChip", any);
+            SetText("Count", items.Count.ToString());
             int open = items.Count(i => i.State == ItemState.Open);
             Show("OpenBar", open > 0);
             SetText("OpenText", "有 " + open + " 个项目打开着，现在任何人都能看到。用完记得藏回去，关闭窗口时也会自动藏好。");
+            UIElement empty = Get<UIElement>("Empty");
+            if (!any && empty.Visibility != Visibility.Visible) { Show("Empty", true); Motion.Enter(empty, 0, 10, 300, 60); }
+            else if (any) Show("Empty", false);
+
+            foreach (Row r in rows.Where(r => !r.Leaving && !items.Contains(r.Item)).ToList())
+            {
+                Row gone = r;
+                FrameworkElement h = Holder(r);
+                if (h == null || !Motion.On || !h.IsVisible || !any) { rows.Remove(r); continue; }
+                r.Leaving = true;
+                h.IsHitTestVisible = false;
+                Motion.Fade(h, h.Opacity, 0, 180, 0, delegate { Flow(delegate { rows.Remove(gone); }); });
+            }
+            Flow(delegate
+            {
+                int at = 0;
+                foreach (Item it in items)
+                {
+                    while (at < rows.Count && rows[at].Leaving) at++;
+                    Row r = rows.FirstOrDefault(x => x.Item == it && !x.Leaving);
+                    if (r == null) rows.Insert(at, new Row(it));
+                    else
+                    {
+                        int i = rows.IndexOf(r);
+                        if (i != at) rows.Move(i, at);
+                        r.Update();
+                    }
+                    at++;
+                }
+            });
         }
+
+        FrameworkElement Holder(Row r) { return Get<ItemsControl>("List").ItemContainerGenerator.ContainerFromItem(r) as FrameworkElement; }
+
+        // 改动列表：原有的行滑到新位置，新来的行一个接一个出现。
+        void Flow(Action change)
+        {
+            ItemsControl list = Get<ItemsControl>("List");
+            Dictionary<Row, double[]> before = new Dictionary<Row, double[]>();      // 看上去在哪里、本来应该在哪里（可能正滑到一半）
+            foreach (Row r in rows)
+            {
+                FrameworkElement h = Holder(r);
+                if (h == null || !h.IsVisible) continue;
+                double y = h.TranslatePoint(new Point(), list).Y;
+                before[r] = new[] { y, y - Offset(h) };
+            }
+            change();
+            if (!Motion.On || !list.IsVisible) return;
+            list.UpdateLayout();
+            int fresh = 0;
+            foreach (Row r in rows)
+            {
+                FrameworkElement h = Holder(r);
+                if (h == null || r.Leaving) continue;
+                if (!before.ContainsKey(r)) { Motion.Enter(h, 0, 18, 260, Math.Min(fresh++, 10) * 38); continue; }
+                double y = h.TranslatePoint(new Point(), list).Y - Offset(h);
+                if (Math.Abs(y - before[r][1]) < 0.5) continue;
+                TranslateTransform t = new TranslateTransform();
+                h.RenderTransform = t;
+                Motion.Run(t, TranslateTransform.YProperty, before[r][0] - y, 0, 260, 0, Motion.Out, null);
+            }
+        }
+
+        static double Offset(FrameworkElement h) { TranslateTransform t = h.RenderTransform as TranslateTransform; return t == null ? 0 : t.Y; }
 
         void RowClick(object sender, RoutedEventArgs e)
         {
@@ -641,11 +651,12 @@ namespace HideBox
             switch (it.State)
             {
                 case ItemState.Open:
-                    if (await Rehide(it)) Toast(Quote(it.Name) + "藏好了，原位置看不到它了");
+                    if (await Rehide(session, it)) { addLogo.Act(true); Toast(Quote(it.Name) + "藏好了，原位置看不到它了"); }
                     break;
                 case ItemState.Hidden:
                 case ItemState.Purging:
                     if (!await OpenItem(it)) break;
+                    addLogo.Act(false);
                     Toast(Quote(it.Name) + "已回到原来的位置");
                     Shell.Launch(it.Path, it.IsDir);
                     break;
@@ -708,19 +719,19 @@ namespace HideBox
             return ok;
         }
 
-        async Task<bool> Rehide(Item it)
+        async Task<bool> Rehide(Session s, Item it)
         {
-            if (!await Try("正在隐藏" + Quote(it.Name), delegate (Op op) { session.Rehide(it, op); })) return false;
+            if (!await Try("正在隐藏" + Quote(it.Name), delegate (Op op) { s.Rehide(it, op); })) return false;
             Shell.Changed(it.Path);
             Shell.ForgetRecent(it.Path);
             return true;
         }
 
         // 把打开着的全部藏回去，从最里层开始。有一个没藏成就停下，返回 false。
-        async Task<bool> HideOpen()
+        async Task<bool> HideOpen(Session s)
         {
-            foreach (Item it in session.Items.Where(i => i.State == ItemState.Open).OrderByDescending(i => i.RelPath.Length).ToList())
-                if (it.State == ItemState.Open && !await Rehide(it)) return false;
+            foreach (Item it in s.Items.Where(i => i.State == ItemState.Open).OrderByDescending(i => i.RelPath.Length).ToList())
+                if (it.State == ItemState.Open && !await Rehide(s, it)) return false;
             return true;
         }
 
@@ -748,13 +759,24 @@ namespace HideBox
         {
             bool ok = !busy && e.Data.GetDataPresent(DataFormats.FileDrop);
             e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;       // 绝不能报“移动”，否则资源管理器会去删源文件
-            Show("DropHint", ok);
+            DropHint(ok);
             e.Handled = true;
+        }
+
+        void DropHint(bool on)
+        {
+            UIElement h = Get<UIElement>("DropHint");
+            if (on == (h.Visibility == Visibility.Visible)) return;
+            Show("DropHint", on);
+            dropLogo.Open(on);
+            // 虚线沿着边框走
+            Get<UIElement>("DropLine").BeginAnimation(System.Windows.Shapes.Shape.StrokeDashOffsetProperty, on && Motion.On ? new DoubleAnimation(0, -20, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = RepeatBehavior.Forever } : null);
+            if (on) Motion.Fade(h, 0, 1, 140, 0, null);
         }
 
         void Drop(object sender, DragEventArgs e)
         {
-            Show("DropHint", false);
+            DropHint(false);
             e.Handled = true;
             e.Effects = DragDropEffects.Copy;
             string[] files = busy ? null : e.Data.GetData(DataFormats.FileDrop) as string[];
@@ -778,6 +800,7 @@ namespace HideBox
             if (busy || session == null || asks.Count == 0 || settle.IsEnabled) return;
             List<string> now = asks;
             asks = new List<string>();
+            if (view != "MainView") GoTo("MainView", -28, 0);
             Do(async delegate
             {
                 List<string> hide = now.Where(a => a[0] == 'H').Select(a => a.Substring(1)).ToList();
@@ -797,6 +820,7 @@ namespace HideBox
             if (here.Count == 0) { await Ask("这里没有隐藏的项目", Quote(folder) + "里没有隐藏的东西。", "知道了"); return; }
             int ok = 0;
             foreach (Item i in here) if (await OpenItem(i)) ok++;
+            if (ok > 0) addLogo.Act(false);
             if (ok > 0) Toast(ok == 1 ? Quote(here[0].Name) + "已回到原来的位置" : ok + " 个项目已回到原来的位置");
         }
 
@@ -861,6 +885,7 @@ namespace HideBox
                 Shell.ForgetRecent(x.Path);
                 done++;
             }
+            if (done > 0) addLogo.Act(true);
             if (done > 0) Toast(done == 1 ? Quote(Fs.NameOf(go[0].Path)) + "藏好了，原位置看不到它了" : done + " 个项目都藏好了");
         }
 
@@ -885,81 +910,32 @@ namespace HideBox
             full.IsChecked = low == null;
             quick.IsChecked = low != null;
             SetText("ModeFullText", "内容和名字全部加密，拆下硬盘也读不出来。" + (low == null
-                ? (seconds < 60 ? "不到 1 分钟就能完成" : "大概需要 " + Left(seconds).Replace("约 ", "")) + "，期间要占用 " + Text.Size(list.Max(t => t.Survey.Bytes)) + " 空闲空间，完成后归还。"
+                ? (seconds < 60 ? "不到 1 分钟就能完成" : "大概需要 " + Left(seconds).Replace("约 ", "")) + (list.Max(t => t.Survey.Bytes) < 1 << 20 ? "。" : "，期间要占用 " + Text.Size(list.Max(t => t.Survey.Bytes)) + " 空闲空间，完成后归还。")
                 : low + "。"));
             SetText("ModeQuickText", "几乎马上完成，不占空间，适合特别大的文件夹。名字和每个文件的开头会加密，普通软件搜不到也打不开；但懂行的人用专业工具，有可能恢复出一部分内容。");
             string cloud = list.Any(t => Guard.InOneDrive(t.Path))
                 ? "它在 OneDrive 同步文件夹里：隐藏后，云端的副本会被移到 OneDrive 网页版的回收站，保留大约 30 天。不想留痕迹的话，请到网页版清空回收站。" : "";
             SetText("ModeNote", cloud);
             Show("ModeNote", cloud.Length > 0);
-            return AskWith(title, text, "ModePanel", null, "开始隐藏", "取消");
-        }
-
-        // ==================== 设置 ====================
-
-        async Task Settings()
-        {
-            Get<ToggleButton>("MenuSwitch").IsChecked = Shell.MenuInstalled;
-            SetText("VaultPaths", string.Join("\n", session.Stores.Select(s => Fs.Parent(s.Dir)).Distinct().ToArray()));
-            bool any = session.Items.Count > 0;
-            Get<UIElement>("RemoveAll").IsEnabled = !any;
-            SetText("RemoveHint", any ? "要先把列表里的项目都“永久放回原处”，才能移除" : "删掉保险箱和右键菜单，不留痕迹。之后把 HideBox.exe 删掉就行了");
-            SetText("About", "隐匣 1.0  ·  界面使用开源项目 WPF UI（MIT 许可）");
-            next = null;
-            await AskWith("设置", null, "SettingsPanel", null, "完成");
-            if (next != null) await next();
-        }
-
-        void ToggleMenu()
-        {
-            ToggleButton t = Get<ToggleButton>("MenuSwitch");
-            try { Shell.SetMenu(t.IsChecked == true); }
-            catch (Exception) { t.IsChecked = Shell.MenuInstalled; }
-        }
-
-        async Task ChangePassword()
-        {
-            oldPass.Clear(); newPass1.Clear(); newPass2.Clear();
-            Note("PasswordNote", "", false);
-            List<string> failed = null;
-            int r = await AskWith("修改密码", "新密码同样没有找回办法，请务必记牢。", "PasswordPanel", async delegate
-            {
-                string a = oldPass.Text, b = newPass1.Text;
-                if (a.Length == 0) { Note("PasswordNote", "请输入当前密码", true); oldPass.Focus(); return false; }
-                if (b.Length < 6) { Note("PasswordNote", "新密码至少要 6 位", true); newPass1.Focus(); return false; }
-                if (b != newPass2.Text) { Note("PasswordNote", "两次输入的新密码不一样", true); newPass2.Focus(); return false; }
-                Note("PasswordNote", "正在修改…", false);
-                bool right = false;
-                Exception bad = null;
-                try { await Task.Run(delegate { right = session.CheckPassword(a); if (right) failed = session.ChangePassword(b); }); }
-                catch (Exception x) { bad = x; }
-                if (bad != null) { Note("PasswordNote", "没有改成，旧密码照旧。" + Explain(bad), true); return false; }
-                if (!right) { Note("PasswordNote", "当前密码不对", true); oldPass.Focus(); return false; }
-                return true;
-            }, "修改", "取消");
-            oldPass.Clear(); newPass1.Clear(); newPass2.Clear();
-            if (r != 0) return;
-            if (failed.Count > 0) await Ask("密码改好了，但有的磁盘没改成", string.Join("、", failed.ToArray()) + " 上的保险箱还没换成新密码。下次用新密码解锁时会自动换；如果到时看不到上面的项目，请用旧密码再试。", "知道了");
-            else Toast("密码改好了");
-        }
-
-        async Task Remove()
-        {
-            if (await Ask("不再使用隐匣？", "会删掉空的保险箱、密码信息和右键菜单。以后想再用，重新打开 HideBox.exe 设置密码就行。", "移除", "取消") != 0) return;
-            Exception e = await Work("正在移除", delegate (Op op) { session.Destroy(); Shell.SetMenu(false); });
-            if (e != null) { await Ask("没能完成", Explain(e), "知道了"); return; }
-            await Ask("已经移除", "现在可以把 HideBox.exe 删掉了。", "退出");
-            leaving = true;
+            return AskWith(title, text, "ModePanel", delegate { (low == null ? full : quick).Focus(); }, null, "开始隐藏", "取消");
         }
 
         // ==================== 锁定与退出 ====================
 
+        // 正在用的空间，布置伪装空间时还有等在外面的真实空间。
+        List<Session> Live { get { return new[] { session, outer }.Where(s => s != null).ToList(); } }
+
+        void Release()
+        {
+            foreach (Session s in Live) s.Dispose();
+            session = outer = null;
+        }
+
         async Task Lock()
         {
-            if (!await HideOpen()) return;
-            session.Dispose();
-            session = null;
-            ShowLock();
+            if (!await HideOpen(session)) return;
+            Release();
+            ShowLock(false);
         }
 
         void Closing(object sender, CancelEventArgs e)
@@ -969,24 +945,22 @@ namespace HideBox
             {
                 e.Cancel = true;
                 closeLater = true;
-                if (answer != null) Answer(escape);     // 正在等用户回答：当作取消，然后退出
+                if (sheet.Asking) sheet.Answer(sheet.Escape);       // 正在等用户回答：当作取消，然后退出
+                if (card.Asking) card.Answer(card.Escape);
                 return;
             }
-            if (!leaving && session != null && session.Items.Any(i => i.State == ItemState.Open)) { e.Cancel = true; Do(Exit); return; }
-            if (session != null) { session.Dispose(); session = null; }
+            if (!leaving && Live.Any(s => s.Items.Any(i => i.State == ItemState.Open))) { e.Cancel = true; Do(Exit); return; }
+            Release();
         }
 
         async Task Exit()
         {
-            if (!await HideOpen())
+            foreach (Session s in Live)
             {
-                int n = session.Items.Count(i => i.State == ItemState.Open);
-                if (n > 0)
-                {
-                    Task<int> t = Ask("还有 " + n + " 个项目没藏回去", "现在退出的话，它们会留在原来的位置，任何人都能看到。", "先不退出", "仍然退出");
-                    escape = 0;
-                    if (await t == 0) return;
-                }
+                if (await HideOpen(s)) continue;
+                int n = s.Items.Count(i => i.State == ItemState.Open);
+                if (n == 0) continue;
+                if (await AskSafe("还有 " + n + " 个项目没藏回去", "现在退出的话，它们会留在原来的位置，任何人都能看到。", "先不退出", "仍然退出") == 0) return;
             }
             leaving = true;
         }
@@ -1002,8 +976,7 @@ namespace HideBox
                 working.Cancel = true;
                 if (!((IAsyncResult)job).AsyncWaitHandle.WaitOne(4000)) return;     // 没停下来，不能同时动别的
             }
-            session.BeforeMove = null;
-            session.Stash();
+            foreach (Session s in Live) { s.BeforeMove = null; s.Stash(); }
         }
     }
 }

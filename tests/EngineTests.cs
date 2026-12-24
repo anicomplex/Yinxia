@@ -80,7 +80,7 @@ namespace HideBox
             walk = delegate (string p, string rel)
             {
                 Stamp s = Fs.StampOf(p);
-                uint a = s.Attr & 0x27;
+                uint a = s.Attr & (exact ? 0x27u : 0x07u);
                 if (Fs.IsDir(p))
                 {
                     r[rel + "\\"] = "dir " + (a & 7) + " " + s.MTime;
@@ -91,7 +91,7 @@ namespace HideBox
                     using (FileStream f = Fs.OpenRead(p))
                     using (SHA256 h = SHA256.Create())
                         r[rel] = s.Size + " " + BitConverter.ToString(h.ComputeHash(f)) + " " + a + " " + s.MTime;
-                    if (Fault.Streams != null)
+                    if (withStreams)
                         foreach (KeyValuePair<string, long> x in Fs.Streams(p))
                             using (FileStream f = Fs.OpenRead(p + x.Key))
                             using (SHA256 h = SHA256.Create())
@@ -104,6 +104,12 @@ namespace HideBox
 
         // 逐个搬动的中途断电，文件夹自己的修改时间会变；这种场景只比较文件夹在不在，不比较它的时间。
         static bool ignoreDirTimes;
+
+        // 是否连附加数据流一起比较。
+        static bool withStreams;
+
+        // 是否比较“存档”属性。NTFS 给文件改名时会顺手加上它，引擎随后改回去；断电正好在这中间时它会留下，没有影响。
+        static bool exact = true;
 
         static void Same(SortedDictionary<string, string> a, SortedDictionary<string, string> b, string what)
         {
@@ -127,14 +133,26 @@ namespace HideBox
             Places.Drives = delegate { return new List<string> { "C:\\" }; };
         }
 
-        static void Wipe(string p) { if (Fs.Exists(p)) Fs.Purge(p, false, null); }
+        static void Wipe(string p)
+        {
+            // 保险箱不让列目录，先恢复成普通权限才删得掉
+            foreach (string v in new[] { p, p + "\\profile\\.hbx", p + "\\profile2\\.hbx" })
+                if (v.EndsWith("\\.hbx") && Fs.Exists(v)) Places.AllowListing(v, v != p);
+            if (Fs.Exists(p)) Fs.Purge(p, false, null);
+        }
+
+        // 测试结束时清理。清不掉也不报错，免得盖住真正的错误。
+        static void Tidy(params string[] list)
+        {
+            foreach (string p in list) try { Wipe(p); } catch (Exception) { }
+        }
 
         static Op New() { return new Op(); }
 
         static Session Reopen(Session s, string pw)
         {
             if (s != null) s.Dispose();
-            Session n = Session.Unlock(pw);
+            Session n = Session.Unlock(pw, 0);
             if (n == null) throw new Exception("解锁失败");
             return n;
         }
@@ -171,14 +189,14 @@ namespace HideBox
             string p = area + "\\秘密文件夹";
             Sample(p, false);
             SortedDictionary<string, string> before = Print(p);
-            Session s = Session.Create("密码123");
+            Session s = Session.Create("密码123", "");
             Item it = s.Hide(p, mode, New());
             True(!Fs.Exists(p), "隐藏后原位置应该消失");
             True(Fs.List(area).Count == 1, "原位置旁边不应留下任何东西");
             True(it.State == ItemState.Hidden, "状态");
             NoLeak(Places.RootFor("C:\\") + "\\0", secrets);
 
-            True(Session.Unlock("错误的密码") == null, "错误密码应该打不开");
+            True(Session.Unlock("错误的密码", 0) == null, "错误密码应该打不开");
             s = Reopen(s, "密码123");
             it = s.Items[0];
             True(it.State == ItemState.Hidden && it.Name == "秘密文件夹" && it.Path == p, "重启后索引应该一致");
@@ -230,7 +248,7 @@ namespace HideBox
             {
                 Put(p, Data(size, size));
                 SortedDictionary<string, string> before = Print(p);
-                Session s = Session.AnyVault() ? Reopen(null, "pw") : Session.Create("pw");
+                Session s = Session.AnyVault() ? Reopen(null, "pw") : Session.Create("pw", "");
                 Item it = s.Hide(p, mode, New());
                 True(!Fs.Exists(p), "单文件隐藏");
                 s.Open(it, false, New());
@@ -262,7 +280,7 @@ namespace HideBox
                 Wipe("D:\\.hbx");
                 Sample(area + "\\甲", true); Sample(dwork + "\\乙", true);
                 SortedDictionary<string, string> a = Print(area + "\\甲"), b = Print(dwork + "\\乙");
-                Session s = Session.Create("旧密码");
+                Session s = Session.Create("旧密码", "");
                 s.Hide(area + "\\甲", HideMode.Full, New());
                 s.Hide(dwork + "\\乙", HideMode.Quick, New());
                 True(s.Stores.Count == 2 && Fs.IsDir("D:\\.hbx\\0"), "D 盘的内容应放在 D 盘自己的保险箱里");
@@ -276,7 +294,7 @@ namespace HideBox
                 s.ChangePassword("新密码");
                 s.Dispose();
                 Places.Drives = delegate { return new List<string> { "C:\\", "D:\\" }; };
-                True(Session.Unlock("旧密码") == null, "改密码后旧密码应失效，即使 D 盘还是旧的");
+                True(Session.Unlock("旧密码", 0) == null, "改密码后旧密码应失效，即使 D 盘还是旧的");
                 s = Reopen(null, "新密码");
                 True(s.Items.Count == 2, "D 盘应自动跟上新密码");
                 s.Dispose();
@@ -294,7 +312,7 @@ namespace HideBox
                 Places.Drives = delegate { return new List<string> { "C:\\" }; };
                 s = Reopen(null, "新密码");
                 Session other = null;
-                Throws<HbException>(delegate { other = Session.Unlock("新密码"); }, "同时打开两个应被拒绝");
+                Throws<HbException>(delegate { other = Session.Unlock("新密码", 0); }, "同时打开两个应被拒绝");
                 s.Open(s.Items[0], false, New());
                 Same(a, Print(area + "\\甲"), "C 盘");
                 // 密码信息主文件损坏时用备份
@@ -303,7 +321,7 @@ namespace HideBox
                 s = Reopen(null, "新密码");
                 s.Dispose();
             }
-            finally { Fault.Hook = null; Wipe(dwork); Wipe("D:\\.hbx"); }
+            finally { Fault.Hook = null; Tidy(dwork, "D:\\.hbx"); }
         }
 
         static void Damage()
@@ -312,7 +330,7 @@ namespace HideBox
             string p = area + "\\文件夹";
             Sample(p, false);
             SortedDictionary<string, string> before = Print(p);
-            Session s = Session.Create("pw");
+            Session s = Session.Create("pw", "");
             Item it = s.Hide(p, HideMode.Full, New());
             string dir = s.Stores[0].ItemDir(it);
 
@@ -354,7 +372,7 @@ namespace HideBox
             // 快速模式：开头部分损坏时，其余文件仍可取回
             Fresh("damage-quick");
             p = area + "\\文件夹"; Sample(p, false);
-            s = Session.Create("pw"); it = s.Hide(p, HideMode.Quick, New());
+            s = Session.Create("pw", ""); it = s.Hide(p, HideMode.Quick, New());
             dir = s.Stores[0].ItemDir(it);
             using (FileStream f = Fs.OpenWrite(dir + "\\h1")) { f.Position = 5; f.WriteByte(1); f.WriteByte(2); f.WriteByte(3); }
             Throws<DamagedFilesException>(delegate { s.Open(it, false, New()); }, "开头损坏应报告");
@@ -376,7 +394,7 @@ namespace HideBox
                 Fault.FakeLink = delegate (string x) { return x.EndsWith("\\联接") || System.Text.RegularExpressions.Regex.IsMatch(x, @"\\l\d+$"); };
                 Fs.SetBasic(p, 0, 0, 131000000000000000, Native.ATTR_DIRECTORY);
                 SortedDictionary<string, string> before = Print(p);
-                Session s = Session.Create("pw");
+                Session s = Session.Create("pw", "");
                 Item it = s.Hide(p, mode, New());
                 string dir = s.Stores[0].ItemDir(it);
                 FindEntry link = Fs.List(dir).Single(f => f.Name[0] == 'l');
@@ -396,7 +414,7 @@ namespace HideBox
                 Put(area + "\\外面的.bin", shared);
                 True(Native.CreateHardLinkW(p + "\\里面的.bin", area + "\\外面的.bin", IntPtr.Zero), "建立硬链接");
                 before = Print(p);
-                s = Session.Create("pw");
+                s = Session.Create("pw", "");
                 it = s.Hide(p, mode, New());
                 True(Fs.ReadAll(area + "\\外面的.bin").SequenceEqual(shared), "外面的硬链接内容必须完好 " + mode);
                 s.Unhide(it, false, New());
@@ -421,7 +439,7 @@ namespace HideBox
                 string p = area + "\\文件夹";
                 Sample(p, true);
                 SortedDictionary<string, string> before = Print(p);
-                Session s = Session.Create("pw");
+                Session s = Session.Create("pw", "");
 
                 // 有程序停在子目录里：整体改名被拒绝，改为逐个搬，结果应一样
                 Fault.Hook = delegate (string step) { };
@@ -470,7 +488,7 @@ namespace HideBox
                 // 真的有程序开着文件（独占写入）
                 Fresh("busy2-" + mode);
                 p = area + "\\文件夹"; Sample(p, true); before = Print(p);
-                s = Session.Create("pw");
+                s = Session.Create("pw", "");
                 using (FileStream f = new FileStream(p + "\\readme.txt", FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
                     Throws<FsException>(delegate { s.Hide(p, mode, New()); }, "文件正在编辑时应失败");
                 Same(before, Print(p), "编辑中失败后应不变");
@@ -485,7 +503,7 @@ namespace HideBox
             string p = area + "\\外层\\里层";
             Sample(p, true); Put(area + "\\外层\\别的.txt", Data(1, 10));
             SortedDictionary<string, string> outer, inner = Print(p);
-            Session s = Session.Create("pw");
+            Session s = Session.Create("pw", "");
             Item i = s.Hide(p, HideMode.Full, New());
             outer = Print(area + "\\外层");
             Item o = s.Hide(area + "\\外层", HideMode.Quick, New());
@@ -620,7 +638,7 @@ namespace HideBox
             Fault.RefuseMove = null;
 
             // 用自检通过后的正常流程建保险箱，再彻底移除
-            Session s = Session.Create("pw");
+            Session s = Session.Create("pw", "");
             s.FirstUse = SelfCheck.Run;
             Sample(area + "\\甲", true);
             Item it = s.Hide(area + "\\甲", HideMode.Full, New());
@@ -651,7 +669,8 @@ namespace HideBox
         {
             Fresh("ntfs-" + mode);
             Places.Drives = delegate { return new List<string> { "C:\\", "E:\\" }; };
-            Fault.Streams = ProbeStreams;
+            withStreams = true;
+            if (Wine) Fault.Streams = ProbeStreams;
             string d = "E:\\测试 " + mode, p = d + "\\秘密文件夹", o = d + "\\外面";
             Wipe(d); Wipe("E:\\.hbx");
             Sample(p, false);
@@ -665,7 +684,7 @@ namespace HideBox
             SortedDictionary<string, string> before = Print(p), outside = Print(o);
             True(before.Keys.Count(k => k.Contains(":")) == 4, "应有 4 个附加数据流");
 
-            Session s = Session.Create("pw");
+            Session s = Session.Create("pw", "");
             s.FirstUse = SelfCheck.Run;
             Item it = s.Hide(p, mode, New());
             True(!Fs.Exists(p) && Fs.IsDir("E:\\.hbx\\0"), "应藏进 E 盘自己的保险箱");
@@ -685,7 +704,8 @@ namespace HideBox
             using (FileStream f = Fs.OpenWrite(p + "\\私密照片.jpg:流 一")) { f.Position = Blob.Chunk + 7; f.WriteByte(1); f.WriteByte(2); }
             Fs.SetBasic(p + "\\私密照片.jpg", 0, 0, keep.MTime, keep.Attr);
             SortedDictionary<string, string> changed = Print(p);
-            True(changed["\\私密照片.jpg:流 一"] != before["\\私密照片.jpg:流 一"], "应该改到了");
+            string key = before.Keys.Single(k => k.StartsWith("\\私密照片.jpg:流 一"));      // Windows 上后面还带着 :$DATA
+            True(changed[key] != before[key], "应该改到了");
             s.Rehide(it, New());
             if (mode == HideMode.Full)
             {
@@ -709,7 +729,446 @@ namespace HideBox
             s.Destroy();
             True(!Fs.Exists("E:\\.hbx") && !Fs.Exists(area + "\\profile\\.hbx"), "移除后不应留下保险箱");
             s.Dispose();
-            Fault.Streams = null;
+            Fault.Streams = null; withStreams = false;
+        }
+
+        // ==================== 只有真正的 Windows 上才测得了的 ====================
+
+        [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr GetModuleHandleW(string name);
+        [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Ansi)]
+        static extern IntPtr GetProcAddress(IntPtr module, string name);
+        static readonly bool Wine = GetProcAddress(GetModuleHandleW("ntdll.dll"), "wine_get_version") != IntPtr.Zero;
+
+        static bool Cmd(string line)
+        {
+            System.Diagnostics.ProcessStartInfo i = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"" + line + "\"") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(i)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); return p.ExitCode == 0; }
+        }
+
+        static FindEntry Entry(string p) { return Fs.List(Fs.Parent(p)).Single(f => f.Name == Fs.NameOf(p)); }
+
+        static void Real(HideMode mode)
+        {
+            True(!Wine, "这一组只能在真正的 Windows 上运行");
+            Fresh("real-" + mode);
+            string p = area + "\\文件夹", far = area + "\\别处";
+            Sample(p, false);
+            Put(far + "\\别处的文件.txt", Data(1, 1000));
+
+            // 目录联接、符号链接（没有权限建符号链接时跳过）、普通程序打不开的怪名字、压缩过的文件
+            List<string> links = new List<string>();
+            True(Cmd("mklink /J \"" + p + "\\联接\" \"" + far + "\""), "建立目录联接"); links.Add(p + "\\联接");
+            if (Cmd("mklink /D \"" + p + "\\子 目录\\目录链接\" \"" + far + "\"")) links.Add(p + "\\子 目录\\目录链接");
+            if (Cmd("mklink \"" + p + "\\文件链接.txt\" \"" + far + "\\别处的文件.txt\"")) links.Add(p + "\\文件链接.txt");
+            foreach (string n in new[] { "con.txt", "尾巴是点.", "尾巴是空格 ", "NUL", "a b.  " }) Put(p + "\\怪名字\\" + n, Data(n.Length, 3000));
+            Put(p + "\\压缩过.txt", new byte[300000]); Cmd("compact /c \"" + p + "\\压缩过.txt\"");
+            foreach (string x in links) True(Entry(x).IsLink, "应是真的链接 " + x);
+            Console.WriteLine("        链接 {0} 个", links.Count);
+
+            SortedDictionary<string, string> before = Print(p), there = Print(far);
+            Session s = Session.Create("pw", "");
+            Item it = s.Hide(p, mode, New());
+            True(!Fs.Exists(p), "隐藏后原位置应消失");
+            Same(there, Print(far), "链接指向的地方不应受影响");
+            s = Reopen(s, "pw"); it = s.Items[0];
+            s.Open(it, false, New());
+            Same(before, Print(p), "链接 " + mode); Same(there, Print(far), "打开后，别处");
+            foreach (string x in links) True(Entry(x).IsLink, "还原后应仍是链接 " + x);
+            Throws<HbException>(delegate { Survey.Of(p + "\\联接", New()); }, "不允许直接隐藏联接");
+
+            // 保险箱不许列目录
+            string vault = Places.RootFor("C:\\");
+            Throws<FsException>(delegate { Fs.List(vault); }, "保险箱应不允许列目录");
+            Throws<UnauthorizedAccessException>(delegate { Directory.GetFileSystemEntries(vault); }, "普通程序也应列不出来");
+
+            // 命令行窗口停在里面：搬不走，必须原样放回；它一走就能藏
+            Func<SortedDictionary<string, string>, SortedDictionary<string, string>> noTimes = x => x.Where(k => !k.Key.EndsWith("\\")).ToSorted();
+            System.Diagnostics.ProcessStartInfo i = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c pause") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, WorkingDirectory = p + "\\子 目录\\更深" };
+            System.Diagnostics.Process c = System.Diagnostics.Process.Start(i);
+            System.Threading.Thread.Sleep(500);
+            FsException busy = null;
+            try { s.Rehide(it, New()); } catch (FsException e) { busy = e; }
+            c.Kill(); c.WaitForExit();
+            True(busy != null && busy.Busy, "有命令行窗口停在里面时，应报告被占用");
+            True(it.State == ItemState.Open, "占用失败后应仍是打开状态");
+            Same(noTimes(before), noTimes(Print(p)), "占用失败后内容应不变");
+
+            // 播放器那样开着文件（允许别人读）；以及资源管理器、杀毒软件那样开着（什么都允许）
+            using (new FileStream(p + "\\readme.txt", FileMode.Open, FileAccess.Read, FileShare.Read))
+                Throws<FsException>(delegate { s.Rehide(it, New()); }, "文件被播放器打开时应报告被占用");
+            Same(noTimes(before), noTimes(Print(p)), "文件被占用后内容应不变");
+            using (new FileStream(p + "\\readme.txt", FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                s.Rehide(it, New());
+            True(it.State != ItemState.Open && !Fs.Exists(p), "允许改名的占用不应妨碍隐藏");
+            s = Reopen(s, "pw"); it = s.Items[0]; RecoverAll(s);
+            True(it.State == ItemState.Hidden, "占用结束后应清理干净");
+            s.Open(it, false, New());
+            Same(noTimes(before), noTimes(Print(p)), "占用之后打开");
+            s.Unhide(it, false, New());
+            Same(noTimes(before), noTimes(Print(p)), "放回原处");
+
+            // 直接放在 C 盘根目录下的文件夹：普通用户也能藏、能原位打开
+            string top = "C:\\根目录 " + Rand.Hex(3);
+            Sample(top, true);
+            try
+            {
+                SortedDictionary<string, string> was = Print(top);
+                it = s.Hide(top, mode, New());
+                True(!Fs.Exists(top), "根目录下的文件夹应消失");
+                s.Open(it, false, New()); Same(was, Print(top), "根目录下的文件夹");
+                s.Rehide(it, New()); s.Unhide(it, false, New()); Same(was, Print(top), "根目录下的文件夹，放回");
+            }
+            finally { Wipe(top); }
+
+            // 搬得走、放不回的位置（C 盘根目录下的文件就是这样）：事先拒绝，原样不动。那里的文件夹不受影响
+            string shut = area + "\\不许新建文件";
+            Put(shut + "\\文件.txt", Data(5, 1000)); Sample(shut + "\\文件夹", true);
+            Fs.SetAttr(shut, Native.ATTR_READONLY);     // “文档”这类文件夹都带着只读标记，不能因此误判
+            True(Fs.MayAdd(shut, false) && Fs.MayAdd(shut, true) && Fs.MayAdd("C:\\", true), "普通位置应允许新建");
+            Fs.SetAcl(shut, "D:P(D;;0x2;;;WD)(A;OICI;FA;;;WD)");
+            SortedDictionary<string, string> kept = Print(shut);
+            string said = null;
+            try { s.Hide(shut + "\\文件.txt", mode, New()); } catch (HbException e) { said = e.Message; }
+            True(said != null && said.Contains("放不回去"), "放不回去的文件应事先拒绝：" + said);
+            True(s.Items.Count == 0, "拒绝之后不应留下记录");
+            it = s.Hide(shut + "\\文件夹", mode, New()); s.Unhide(it, false, New());
+            Same(noTimes(kept), noTimes(Print(shut)), "不许新建文件的位置，内容应不变");
+            s.Destroy();
+            True(!Fs.Exists(vault), "移除后不应留下保险箱");
+            s.Dispose();
+        }
+
+        // ==================== 多个空间 ====================
+
+        static Session In(string pw, int wrong) { return Session.Unlock(pw, wrong); }
+        static string Names(Session s) { return string.Join(",", s.Items.Select(i => i.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray()); }
+
+        // 用这个密码能进哪个空间：返回里面的项目，进不去返回 null。
+        static string Peek(string pw, int wrong)
+        {
+            Session s = In(pw, wrong);
+            if (s == null) return null;
+            string n = Names(s);
+            s.Dispose();
+            return n;
+        }
+
+        static void Spaces()
+        {
+            Fresh("spaces");
+            string root = Places.RootFor("C:\\"), dwork = "D:\\sp-" + Rand.Hex(3);
+            Places.Drives = delegate { return new List<string> { "C:\\", "D:\\" }; };
+            try
+            {
+                Wipe("D:\\.hbx");
+                foreach (string n in new[] { "真的", "假的", "假的2" }) Sample(area + "\\" + n, true);
+                Sample(dwork + "\\真的D", true); Sample(dwork + "\\假的D", true);
+                SortedDictionary<string, string> real = Print(area + "\\真的"), realD = Print(dwork + "\\真的D"), fake = Print(area + "\\假的"), fakeD = Print(dwork + "\\假的D");
+                Session s = Session.Create("真密码", "");
+                s.Hide(area + "\\真的", HideMode.Full, New());
+                s.Hide(dwork + "\\真的D", HideMode.Quick, New());
+                True(!s.HasDecoy && s.NewVisits().Count == 0, "一开始没有伪装空间");
+                Throws<HbException>(delegate { s.MakeDecoy("真密码", 0); }, "警报密码不能和真密码一样");
+                True(!s.HasDecoy, "没建成就是没有");
+                s.MakeDecoy("警报密码", 0);
+                True(s.HasDecoy && s.DecoyTries == 0, "建好了");
+                Throws<HbException>(delegate { s.ChangePassword("警报密码"); }, "真密码不能改成警报密码");
+                s.Dispose();
+
+                // 只有警报密码能进；进去之后和普通保险箱一样用
+                True(Peek("随便", 99) == null, "没有设置时，输错多少次都进不去");
+                s = In("警报密码", 0);
+                True(s != null && s.Items.Count == 0 && s.Problems.Count == 0, "里面是空的，也不提示别的保险箱");
+                True(!s.HasDecoy && s.NewVisits().Count == 0, "从里面看不出它是伪装的");
+                s.Hide(area + "\\假的", HideMode.Quick, New());
+                s.Hide(dwork + "\\假的D", HideMode.Full, New());
+                Throws<HbException>(delegate { s.ChangePassword("真密码"); }, "不能把两个空间改成同一个密码");
+                Throws<HbException>(delegate { s.Destroy(); }, "里面有项目时不能移除");
+                foreach (Item i in s.Items) s.Unhide(i, false, New());
+                Throws<HbException>(delegate { s.Destroy(); }, "在伪装空间里不能移除保险箱");
+                Same(fake, Print(area + "\\假的"), "伪装空间里的项目"); Same(fakeD, Print(dwork + "\\假的D"), "伪装空间里 D 盘的项目");
+                s.Hide(area + "\\假的", HideMode.Quick, New());
+                s.Hide(dwork + "\\假的D", HideMode.Full, New());
+                s.Dispose();
+                True(Peek("真密码", 0) == "真的,真的D" && Peek("警报密码", 0) == "假的,假的D", "两个空间互不相见");
+
+                // 真实空间知道有人进去过
+                s = In("真密码", 0);
+                List<Visit> v = s.NewVisits();
+                True(v.Count == 2 && v.All(x => x.Alarm), "记下了两次警报");
+                s.VisitsTold(v);
+                True(s.NewVisits().Count == 0, "提醒过的不再提醒");
+
+                // 输错几次就放进来
+                s.DecoyTries = 3;
+                True(s.DecoyTries == 3 && s.NewVisits().Count == 0, "改设置不算进去过");
+                s.Dispose();
+                True(Peek("错一", 1) == null && Peek("错二", 2) == null, "次数不够");
+                True(Peek("错三", 3) == "假的,假的D", "够次数了");
+                True(Peek("错三", 1) == "假的,假的D", "放进来过的密码以后也能进");
+                True(Peek("错二", 1) == null, "别的错误密码仍然要够次数");
+                True(Peek("真密码", 3) == "真的,真的D", "真密码始终打开真的");
+                s = In("错三", 1);
+                True(s.CheckPassword("错三") && s.CheckPassword("警报密码") && !s.CheckPassword("真密码"), "里面核对密码");
+                s.ChangePassword("外人改的");
+                s.Dispose();
+                True(Peek("错三", 1) == null && Peek("外人改的", 1) == "假的,假的D" && Peek("警报密码", 1) == "假的,假的D", "外人改密码，警报密码照样能用");
+                s = In("警报密码", 1); s.ChangePassword("警报密码二"); s.Dispose();
+                True(Peek("外人改的", 1) == null && Peek("警报密码", 1) == null && Peek("警报密码二", 1) == "假的,假的D", "用警报密码进去改的，就是改警报密码");
+                s = In("真密码", 0);
+                True(s.NewVisits().Count == 7 && s.NewVisits().Count(x => !x.Alarm) == 4, "警报和输错分别记下：" + s.NewVisits().Count + "/" + s.NewVisits().Count(x => !x.Alarm));
+                s.SetDecoyPassword("警报密码三");
+                using (Session d = s.OpenDecoy()) True(Names(d) == "假的,假的D", "从真实空间直接进去布置");
+                s.DecoyTries = 1;
+                s.Dispose();
+                True(Peek("第一次就错", 1) == "假的,假的D" && Peek("警报密码二", 1) != null && Peek("警报密码三", 1) != null, "输错一次就进");
+
+                // 伪装空间里再设伪装空间：和真的表现得一样，也不影响真的
+                s = In("警报密码三", 0);
+                s.MakeDecoy("第三层", 0);
+                using (Session d = s.OpenDecoy()) d.Hide(area + "\\假的2", HideMode.Full, New());
+                s.Dispose();
+                True(Peek("第三层", 0) == "假的2" && Fs.IsDir(root + "\\2"), "第三层");
+
+                // 改真密码不影响伪装空间
+                s = In("真密码", 0); s.ChangePassword("真密码二"); s.Dispose();
+                True(Peek("真密码", 0) == null && Peek("真密码二", 0) == "真的,真的D" && Peek("第三层", 0) == "假的2", "改真密码");
+
+                // 关掉伪装空间，里面的一起删掉，里层的也一起
+                s = In("真密码二", 0);
+                Throws<HbException>(delegate { s.Destroy(); }, "有项目不能移除");
+                s.CloseDecoy(false, New());
+                True(!s.HasDecoy && !Fs.Exists(root + "\\1") && !Fs.Exists(root + "\\2") && !Fs.Exists(area + "\\假的") && !Fs.Exists(area + "\\假的2"), "关掉以后都没了");
+                True(Fs.IsDir("D:\\.hbx\\0") && !Fs.Exists("D:\\.hbx\\1"), "D 盘上只留真的");
+                s.Dispose();
+                True(Peek("警报密码三", 99) == null && Peek("第三层", 99) == null, "关掉以后进不去");
+
+                // 重新建一个，这次关掉时放回原位置
+                s = In("真密码二", 0);
+                s.MakeDecoy("警报密码", 1);
+                Sample(area + "\\假的", true); fake = Print(area + "\\假的");
+                using (Session d = s.OpenDecoy()) d.Hide(area + "\\假的", HideMode.Full, New());
+                s.CloseDecoy(true, New());
+                Same(fake, Print(area + "\\假的"), "放回原位置");
+
+                // 中间的号空着，后面的照样找得到
+                s.Dispose();        // 开着的时候 Windows 不让改名
+                Fs.Move(root + "\\0", root + "\\7");
+                s = In("真密码二", 0);
+                True(s != null && s.Items.Count == 2, "编号中间有空缺");
+                foreach (Item i in s.Items) s.Unhide(i, false, New());
+                Same(real, Print(area + "\\真的"), "真实空间的内容始终没变"); Same(realD, Print(dwork + "\\真的D"), "真实空间 D 盘的内容始终没变");
+
+                // 建到一半的伪装空间，移除时一起清掉
+                s.MakeDecoy("警报密码", 1);
+                foreach (string k in new[] { "k", "k2" }) Fs.Delete(root + "\\0\\" + k);
+                True(!s.HasDecoy, "没有密码信息就不算");
+                s.Destroy();
+                True(!Fs.Exists(root) && !Fs.Exists("D:\\.hbx"), "移除以后什么都不剩");
+                s.Dispose();
+            }
+            finally { Fault.Hook = null; Tidy(dwork, "D:\\.hbx"); }
+        }
+
+        // 重装系统后设了和以前一样的密码：新旧两个保险箱一起打开，但主密钥不同，改密码时不能互相覆盖。
+        static void SamePassword()
+        {
+            Fresh("same");
+            string dwork = "D:\\sm-" + Rand.Hex(3);
+            Places.Drives = delegate { return new List<string> { "C:\\", "D:\\" }; };
+            try
+            {
+                Wipe("D:\\.hbx");
+                Sample(area + "\\新的", true); Sample(dwork + "\\旧的", true);
+                SortedDictionary<string, string> a = Print(area + "\\新的"), b = Print(dwork + "\\旧的");
+                Session s = Session.Create("同一个", "旧提示");
+                s.Hide(dwork + "\\旧的", HideMode.Full, New());
+                s.Dispose();
+                Places.ProfileBase = area + "\\profile2"; Fs.EnsureDir(Places.ProfileBase);
+                Places.Drives = delegate { return new List<string> { "C:\\" }; };
+                s = Session.Create("同一个", "新提示");
+                s.Hide(area + "\\新的", HideMode.Full, New());
+                s.Dispose();
+                Places.Drives = delegate { return new List<string> { "C:\\", "D:\\" }; };
+                s = Reopen(null, "同一个");
+                True(Names(s) == "新的,旧的" && s.Stores[0].Key.KeyId != s.Stores[1].Key.KeyId, "两个不同的保险箱一起打开");
+                True(Session.Hint() == "新提示", "提示用最后改过的");
+                True(s.ChangePassword("换一个").Count == 0, "两个都改成了");
+                s.SetHint("再换提示");
+                s = Reopen(s, "换一个");
+                True(Names(s) == "新的,旧的" && Session.Hint() == "再换提示", "改完还是两个");
+                foreach (Item i in s.Items) s.Unhide(i, false, New());
+                Same(a, Print(area + "\\新的"), "新的"); Same(b, Print(dwork + "\\旧的"), "旧的");
+                s.Dispose();
+            }
+            finally { Tidy(dwork, "D:\\.hbx"); }
+        }
+
+        static void Hints()
+        {
+            Fresh("hints");
+            True(Session.Hint() == "", "没有保险箱时");
+            Session s = Session.Create("真密码123", "小时候的狗");
+            True(Session.Hint() == "小时候的狗", "建立时的提示");
+            string longest = new string('长', KeyFile.HintMax);
+            s.SetHint(longest); True(Session.Hint() == longest, "最长的提示");
+            s.SetHint(""); True(Session.Hint() == "", "去掉提示");
+            s.SetHint("老地方😀"); True(Session.Hint() == "老地方😀", "表情");
+            True(s.CheckPassword("真密码123"), "改提示不影响密码");
+            foreach (string bad in new[] { "真密码123", "密码是 真密码123 哦", "密码：真密码123" }) True(s.GivesAway(bad), "写了密码：" + bad);
+            foreach (string good in new[] { "小时候的狗", "", "真密码", "13800138000" }) True(!s.GivesAway(good), "没写密码：" + good);
+            s.ChangePassword("My pass, 9!");
+            foreach (string bad in new[] { "My pass, 9!", "密码：My pass, 9!", "是My pass, 9!吗，嗯", "xMy pass, 9!x" }) True(s.GivesAway(bad), "密码里有空格和标点：" + bad);
+            True(!s.GivesAway("真密码123") && !s.GivesAway("My pass, 9") && !s.GivesAway(new string('9', KeyFile.HintMax)), "旧密码、只写一部分不算");
+            s.ChangePassword("真密码123");
+            s.Dispose();
+            s = In("真密码123", 0);
+            True(s.GivesAway("就是真密码123"), "重新解锁以后也认得出");
+            s.MakeDecoy("警报密码", 0);
+            True(Session.Hint() == "老地方😀", "建伪装空间不影响提示");
+            using (Session d = s.OpenDecoy()) d.SetHint("外人改的");
+            True(Session.Hint() == "外人改的", "最后改的说了算");
+            s.SetHint("改回来"); True(Session.Hint() == "改回来", "真实空间再改回来");
+            s.Dispose();
+            Session t = Session.Create("另一个密码", "");
+            True(t.Items.Count == 0 && Session.Hint() == "" && Fs.IsDir(Places.RootFor("C:\\") + "\\2"), "忘了密码，另建一个");
+            t.Dispose();
+            t = Session.Create("真密码123", "");
+            True(t.HasDecoy, "想起了以前的密码：直接打开原来的");
+            t.Dispose();
+        }
+
+        // 预设内容：时间都在过去、先后合理；能藏能还原；重名时换个名字。
+        static void Scenes()
+        {
+            Fresh("scenes");
+            Session s = Session.Create("真密码", "");
+            for (int kind = 0; kind < Scene.All.Length; kind++)
+                for (int again = 1; again <= 3; again++)
+                {
+                    string dir = Scene.Build(kind, area);
+                    True(Fs.NameOf(dir) == Scene.All[kind][0] + (again > 1 ? " " + again : ""), "文件夹的名字");
+                    string[] files = System.IO.Directory.GetFiles(dir);
+                    True(files.Length >= 2, "至少两个文件");
+                    foreach (string f in files)
+                        True(System.IO.File.GetCreationTime(f) <= System.IO.File.GetLastWriteTime(f) && System.IO.File.GetLastWriteTime(f) < DateTime.Now, "时间合理：" + f);
+                    SortedDictionary<string, string> before = Print(dir);
+                    s.Hide(dir, HideMode.Full, New());
+                    s.Open(s.Items[0], false, New());
+                    Same(before, Print(dir), "藏起来再打开");
+                    s.Unhide(s.Items[0], false, New());
+                }
+            s.Dispose();
+        }
+
+        static void Makers()
+        {
+            string words = System.IO.File.ReadAllText(Environment.GetEnvironmentVariable("HB_WORDS") ?? "words.txt");
+            Maker.Load(words);
+            HashSet<string> known = new HashSet<string>(words.Split(new[] { '\n', ' ', '\r' }, StringSplitOptions.RemoveEmptyEntries));
+            True(words.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')[1]).Distinct().Count() == 1024, "1024 个不重复的词");
+            HashSet<string> seen = new HashSet<string>();
+            Dictionary<string, int> first = new Dictionary<string, int>();
+            for (int i = 0; i < 20000; i++)
+            {
+                int n = Maker.MinWords + i % (Maker.MaxWords - Maker.MinWords + 1);
+                Made m = Maker.Phrase(n, i % 2 == 0);
+                string[] p = m.Text.Split('-'), w = m.Words.Split(' ');
+                True(p.Length == n + (i % 2 == 0 ? 1 : 0) && w.Length == p.Length && p.Take(n).Concat(w.Take(n)).All(known.Contains) && p.Take(n).Distinct().Count() == n, "词组：" + m.Text);
+                True(Maker.Explain(m.Text) == m.Words, "认得出自己生成的词组");
+                True(seen.Add(m.Text) || n == 3, "不该重复");
+                int c; first.TryGetValue(p[0], out c); first[p[0]] = c + 1;
+                int length = Maker.MinLength + i % (Maker.MaxLength - Maker.MinLength + 1);
+                m = Maker.Random(length, i % 2 == 0);
+                True(m.Text.Length == length && m.Text.Any(char.IsLower) && m.Text.Any(char.IsUpper) && m.Text.Any(char.IsDigit) && m.Text.Any(x => !char.IsLetterOrDigit(x)) == (i % 2 == 0) && m.Text.IndexOfAny("lI1oO0".ToCharArray()) < 0, "随机：" + m.Text);
+                True((m.Text.Length < 12 || seen.Add(m.Text)) && Maker.Explain(m.Text) == "", "不该重复，也不是词组");
+            }
+            // 20000 次里每个词大约出现 19.5 次。偏差太大说明不均匀
+            double chi = 0;
+            foreach (string l in words.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)) { int c; first.TryGetValue(l.Split(' ')[1].Trim(), out c); double e = 20000 / 1024.0; chi += (c - e) * (c - e) / e; }
+            True(chi > 800 && chi < 1270, "每个词的机会一样（卡方 " + (int)chi + "，应在 1023 左右）");
+            True(Maker.Level(Maker.Phrase(3, false).Bits) == 1 && Maker.Level(Maker.Phrase(4, true).Bits) == 3 && Maker.Level(Maker.Phrase(5, true).Bits) == 4 && Maker.Level(Maker.Random(16, true).Bits) == 4, "强度分级");
+            foreach (double b in new double[] { 20, 28, 33, 36.6, 46.5, 56, 64, 80, 128 }) Console.WriteLine("        " + b + " 比特：" + Maker.Level(b) + "，" + Maker.Time(b));
+        }
+
+        // 伪装空间、密码、提示的每个改动，在每一次动磁盘之前断电（或出错）：真实空间必须完好，这件事也能重做。
+        static void Unbroken(string what, bool cut, int part, int parts)
+        {
+            Fs.RetryDelay = 0;
+            int runs = 0;
+            for (int k = 1 + part; ; k += parts)
+            {
+                Fresh("unbroken-" + what + cut + part);
+                string p = area + "\\真的", q = area + "\\假的";
+                Sample(p, true);
+                SortedDictionary<string, string> before = Print(p), fake = null;
+                Session s = Session.Create("真密码", "旧提示");
+                s.Hide(p, HideMode.Full, New());
+                if (what != "make")
+                {
+                    Sample(q, true); fake = Print(q);
+                    s.MakeDecoy("警报密码", 2);
+                    using (Session d = s.OpenDecoy()) d.Hide(q, HideMode.Quick, New());
+                }
+                if (what == "wrong") s.Dispose();
+                Action<Session> act = delegate (Session x)
+                {
+                    switch (what)
+                    {
+                        case "make": if (!x.HasDecoy) x.MakeDecoy("警报密码", 2); break;
+                        case "delete": if (x.HasDecoy) x.CloseDecoy(false, New()); break;
+                        case "return": if (x.HasDecoy) x.CloseDecoy(true, New()); break;
+                        case "alarm": if (!x.CheckPassword("警报二")) x.SetDecoyPassword("警报二"); break;
+                        case "tries": x.DecoyTries = 1; break;
+                        case "wrong": using (Session d = In("随便", 2)) True(d != null, "放进来"); break;
+                        case "hint": x.SetHint("新提示"); break;
+                        case "password": x.ChangePassword("真密码二"); break;
+                    }
+                };
+                int n = 0; string at = "";
+                Fault.Hook = delegate (string step)
+                {
+                    if (++n < k || (!cut && n > k)) return;
+                    if (n == k) at = step;
+                    if (cut) throw new PowerCut();
+                    throw new FsException(112, "C:\\测试");
+                };
+                try { act(s); }
+                catch (PowerCut) { }
+                catch (HbException) { }
+                Fault.Hook = null;
+                s.Dispose();
+                if (n < k) break;
+                string where = what + " 第 " + k + " 步（" + at + "）" + (cut ? "断电" : "出错");
+                try
+                {
+                    s = In("真密码", 0);
+                    if (s == null && what == "password") s = In("真密码二", 0);
+                    True(s != null && Names(s) == "真的", "真实空间");
+                    if (what == "wrong") s.Dispose();
+                    if (what != "password" || s.CheckPassword("真密码")) act(s);
+                    if (what == "wrong") s = In("真密码", 0);
+                    bool gone = what == "delete" || what == "return";
+                    True(s.HasDecoy != gone, "重做之后");
+                    if (what == "return") Same(fake, Print(q), "伪装空间的项目放回去"); else True(!Fs.Exists(q), "伪装空间的项目还藏着");
+                    s.Unhide(s.Items[0], false, New());
+                    Same(before, Print(p), "真实空间的内容");
+                    s.Dispose();
+                    True(Peek(what == "alarm" ? "警报二" : "警报密码", 0) == (gone ? null : what == "make" ? "" : "假的"), "伪装空间");
+                    if (what == "tries") True(Peek("随便", 1) != null, "次数");
+                    if (what == "wrong") True(Peek("随便", 1) != null, "记住了这个密码");
+                    if (what == "hint") True(Session.Hint() == "新提示", "提示");
+                    s = In("真密码", 0) ?? In("真密码二", 0);
+                    if (!gone) s.CloseDecoy(false, New());
+                    s.Destroy(); s.Dispose();
+                    True(!Fs.Exists(Places.RootFor("C:\\")), "全部移除后不留东西");
+                }
+                catch (Exception e) { throw new Exception(where + "\n" + e); }
+                runs++;
+            }
+            True(runs > 0, "至少要有几步");
+            Console.WriteLine("  {0} 空间-{1} [{2}/{3}]：测了 {4} 个点，内容全部完好", cut ? "断电" : "出错", what, part + 1, parts, runs);
         }
 
         // 只隐藏、不还原，然后退出：留给外部程序直接扫描磁盘，看有没有残留。
@@ -717,7 +1176,7 @@ namespace HideBox
         {
             Fresh("leave");
             Places.Drives = delegate { return new List<string> { "C:\\", "E:\\" }; };
-            Session s = Session.Create("pw");
+            Session s = Session.Create("pw", "");
             foreach (HideMode mode in new[] { HideMode.Full, HideMode.Quick })
             {
                 string p = "E:\\资料\\" + (mode == HideMode.Full ? "完整秘密夹" : "快速秘密夹");
@@ -744,7 +1203,7 @@ namespace HideBox
                 return delegate { Fault.RefuseMove = x => Fs.Within(sub, x); inner(); };
             }
             Sample(p, true);
-            s = Session.Create("pw");
+            s = Session.Create("pw", "");
             Session t = s;
             expect = Print(p);
             if (what == "hide") return delegate { t.Hide(p, mode, New()); };
@@ -804,7 +1263,7 @@ namespace HideBox
                 // 恢复过程中再断一次电
                 int k2 = (k * 7) % 40 + 1, n2 = 0;
                 Fault.Hook = delegate (string step) { if (++n2 >= k2) throw new PowerCut(); };
-                try { s = Session.Unlock("pw"); foreach (Item i in s.Items) if (Session.Unfinished(i)) s.Recover(i, New()); }
+                try { s = Session.Unlock("pw", 0); foreach (Item i in s.Items) if (Session.Unfinished(i)) s.Recover(i, New()); }
                 catch (PowerCut) { }
                 Fault.Hook = null;
                 if (s != null) s.Dispose();
@@ -872,6 +1331,7 @@ namespace HideBox
 
         static int Main(string[] a)
         {
+            Fault.KeepListing = Environment.GetEnvironmentVariable("HB_KEEP_LISTING") == "1";
             Console.OutputEncoding = new UTF8Encoding(false);
             try
             {
@@ -898,6 +1358,8 @@ namespace HideBox
                     return 0;
                 }
                 ignoreDirTimes = a.Length > 2 && a[2].EndsWith("-merge");
+                if (what == "crash" || what == "fail") exact = false;
+                if ((what == "crash" || what == "fail") && a[2].StartsWith("space-")) { Unbroken(a[2].Substring(6), what == "crash", part, parts); return 0; }
                 if (what == "crash") { Crash(a[2], mode, part, parts); return 0; }
                 if (what == "fail") { Fail(a[2], mode, part, parts); return 0; }
                 foreach (string t in what.Split(','))
@@ -905,10 +1367,13 @@ namespace HideBox
                     {
                         case "round": Step("往返（完整加密）", () => RoundTrip(HideMode.Full)); Step("往返（快速）", () => RoundTrip(HideMode.Quick)); break;
                         case "single": Step("单个文件（完整加密）", () => SingleFile(HideMode.Full)); Step("单个文件（快速）", () => SingleFile(HideMode.Quick)); break;
-                        case "password": Step("密码、多个磁盘、重装系统", Passwords); break;
+                        case "password": Step("密码、多个磁盘、重装系统", Passwords); Step("新旧保险箱同一个密码", SamePassword); break;
+                        case "spaces": Step("伪装空间", Spaces); Step("密码提示", Hints); Step("预设内容", Scenes); Step("密码生成", Makers); break;
                         case "damage": Step("数据损坏", Damage); break;
                         case "links": Step("目录联接与硬链接", Links); break;
                         case "busy": Step("文件被占用", Busy); break;
+                        case "real-full": Step("真 Windows（完整加密）", () => Real(HideMode.Full)); break;
+                        case "real-quick": Step("真 Windows（快速）", () => Real(HideMode.Quick)); break;
                         case "leave": Step("隐藏后留在磁盘上", Leave); break;
                         case "ntfs-full": Step("真 NTFS（完整加密）", () => Ntfs(HideMode.Full)); break;
                         case "ntfs-quick": Step("真 NTFS（快速）", () => Ntfs(HideMode.Quick)); break;

@@ -46,7 +46,7 @@ namespace HideBox
             using (Session s = new Session())
             {
                 byte[] master = Rand.Bytes(32);
-                s.Stores.Add(Store.CreateIn(dir + "\\v", v, KeyFile.Make(Rand.Bytes(32), Rand.Bytes(32), 1, master), master));
+                s.Stores.Add(Store.CreateIn(dir + "\\v", v, KeyFile.Make(Rand.Bytes(32), Rand.Bytes(32), master), master, false, null));
 
                 Item it = s.Hide(p, mode, new Op());
                 if (Fs.Exists(p)) throw new HbException("隐藏之后，原位置仍然能看到。");

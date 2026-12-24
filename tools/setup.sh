@@ -17,9 +17,11 @@ need="wine wine64 libwine winbind dotnet-sdk-10.0 mono-mcs xvfb xdotool x11-util
 dpkg -s $need >/dev/null 2>&1 || { apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $need; }
 . "$T/env.sh"      # 刚装好的工具这时才找得到
 
-# .NET Framework 4.8 的引用程序集：只在编译时用
+# 编译器和 .NET Framework 4.8 的引用程序集：版本固定，和 tests/windows.ps1 里的一致
 R=microsoft.netframework.referenceassemblies.net48; nuget $R 1.0.3
 [ -d "$REF" ] || unzip -q -o "$SP/dl/$R.1.0.3.nupkg" -d "$SP/dl/ref48"
+R=microsoft.net.compilers.toolset; nuget $R 5.0.0
+[ -f "$CSC" ] || unzip -q -o "$SP/dl/$R.5.0.0.nupkg" -d "$SP/dl/roslyn"
 
 # Wine 环境：wine-mono 顶替 .NET Framework，200% 缩放，另有一个 D 盘
 M=wine-mono-8.1.0-x86.msi; [ -s /usr/share/wine/mono/$M ] || { mkdir -p /usr/share/wine/mono; get https://github.com/wine-mono/wine-mono/releases/download/wine-mono-8.1.0/$M /usr/share/wine/mono/$M; }

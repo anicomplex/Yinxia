@@ -9,7 +9,7 @@ namespace HideBox
     internal static class Native
     {
         public const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000;
-        public const uint FILE_READ_ATTRIBUTES = 0x80, FILE_WRITE_ATTRIBUTES = 0x100;
+        public const uint FILE_READ_ATTRIBUTES = 0x80, FILE_WRITE_ATTRIBUTES = 0x100, FILE_ADD_FILE = 0x2, FILE_ADD_SUBDIRECTORY = 0x4;
         public const uint SHARE_NONE = 0, SHARE_READ = 1, SHARE_ALL = 7;
         public const uint CREATE_NEW = 1, CREATE_ALWAYS = 2, OPEN_EXISTING = 3;
         public const uint FLAG_BACKUP_SEMANTICS = 0x02000000, FLAG_OPEN_REPARSE_POINT = 0x00200000,

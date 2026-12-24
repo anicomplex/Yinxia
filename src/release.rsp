@@ -1,0 +1,16 @@
+# 正式版的编译参数。本机（tools/build.sh）和 GitHub 上的 Windows（tests/windows.ps1）都用它，
+# 编译器版本也固定，所以同一份源码在哪里编译，得到的 HideBox.exe 都逐字节相同。
+# -nosdkpath：只用固定版本的引用程序集，不用编译那台机器自带的。
+-nologo -nostdlib -nosdkpath -langversion:5 -codepage:65001 -unsafe -optimize+ -debug- -deterministic+ -platform:x64 -target:winexe
+-warnaserror+ -nowarn:1685,0649,9236
+-r:mscorlib.dll -r:System.dll -r:System.Core.dll -r:System.Xml.dll -r:System.Xaml.dll -r:System.IO.Compression.dll
+-r:WindowsBase.dll -r:PresentationCore.dll -r:PresentationFramework.dll -r:netstandard.dll -r:System.Runtime.dll
+-r:lib/Wpf.Ui.dll -r:lib/Wpf.Ui.Abstractions.dll
+-resource:src/ui.xaml,ui.xaml -resource:src/icon.ico,icon.ico -resource:src/words.txt,words.txt
+-resource:lib/Wpf.Ui.dll,Wpf.Ui.dll -resource:lib/Wpf.Ui.Abstractions.dll,Wpf.Ui.Abstractions.dll
+-resource:lib/System.Memory.dll,System.Memory.dll -resource:lib/System.Buffers.dll,System.Buffers.dll
+-resource:lib/System.Numerics.Vectors.dll,System.Numerics.Vectors.dll
+-resource:lib/System.Runtime.CompilerServices.Unsafe.dll,System.Runtime.CompilerServices.Unsafe.dll
+-win32icon:src/icon.ico -win32manifest:src/app.manifest
+src/Native.cs src/Fault.cs src/Crypto.cs src/Fs.cs src/Blob.cs src/Vault.cs src/Session.cs src/Engine.cs src/SelfCheck.cs src/Maker.cs src/Scene.cs
+src/Shell.cs src/Look.cs src/Parts.cs src/PasswordCard.cs src/MainWindow.cs src/Settings.cs src/Program.cs src/AssemblyInfo.cs

@@ -2,7 +2,7 @@
 //
 //   C 盘（用户目录所在盘）放在 %LOCALAPPDATA%\.hbx，其他盘放在根目录的 .hbx，里面是：
 //
-//   <序号>\k  k2          盐、scrypt 参数、用密码加密的主密钥（两份相同）
+//   <序号>\k  k2          盐、scrypt 参数、用密码加密的主密钥、密码提示（两份相同）
 //   <序号>\x  x2          索引：有哪些隐藏项目、原位置、当前状态（加密，两份相同）
 //   <序号>\lock           程序运行期间占用，防止两个窗口同时改
 //   <序号>\<项目编号>\
@@ -14,9 +14,11 @@
 //       s                 刚从原位置搬进来、等待处理的原件
 //
 // 每个分区的保险箱都自带密码信息，不依赖 C 盘：重装系统后，其他盘上的内容用密码仍能打开。
+// 一个分区上可以有好几个保险箱（序号不同），各有各的主密钥，互不相干。伪装空间就是这样做的，见 Session.cs。
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -51,6 +53,13 @@ namespace HideBox
 
         public string Path { get { return Store.Volume.Root + RelPath; } }
         public string Name { get { return Fs.NameOf("\\" + RelPath); } }
+    }
+
+    // 伪装空间被打开的一次记录。
+    internal struct Visit
+    {
+        public long Time;
+        public bool Alarm;              // 用的是警报密码；否则是输错密码放进来的
     }
 
     internal enum EntryKind : byte { Dir = 0, File = 1, Link = 2 }
@@ -162,38 +171,90 @@ namespace HideBox
     }
 
     // 密码信息文件（k）。密码本身从不保存，只保存“用密码加密后的主密钥”。
+    // 没用到的部分填随机数，看上去和用到的一样。
     internal sealed class KeyFile
     {
         public static int Cost = 17;            // scrypt N = 2^17，占 128 MB 内存
-        const int Head = 52, Body = 60, Size = Head + Body + 8;
+        public const int HintMax = 60;
+
+        //        0 标记  4 scrypt 参数  8 第几次改动  12 编号  20 盐
+        const int Main = 52,                    // 用密码加密的主密钥
+                  Extra = 112,                  // 用另一个密码加密的主密钥：输错密码进了伪装空间之后，那个密码以后也能进
+                  Free = 172,                   // 不用密码就能取出的主密钥和“输错几次”，只有伪装空间会用
+                  HintAt = 233,                 // 密码提示：修改时间、长度、文字。不加密，因为解锁之前就要显示
+                  SumAt = 504, Size = 512, Wrapped = 60;
 
         byte[] raw;
 
-        public uint PasswordGen { get { return BitConverter.ToUInt32(raw, 8); } }
+        public uint Gen { get { return BitConverter.ToUInt32(raw, 8); } }
         public string KeyId { get { return BitConverter.ToString(raw, 12, 8); } }
-        string Salt { get { return BitConverter.ToString(raw, 0, 8) + BitConverter.ToString(raw, 20, 32); } }
+        public byte[] Salt { get { return Slice(20, 32); } }
         public byte[] Bytes { get { return raw; } }
 
-        public static KeyFile Make(byte[] kek, byte[] salt, uint gen, byte[] master)
+        // 从没设置过提示时，时间是 0。
+        public long HintTime { get { return BitConverter.ToInt64(raw, HintAt); } }
+        public string Hint { get { return Encoding.Unicode.GetString(raw, HintAt + 9, 2 * Math.Min((int)raw[HintAt + 8], HintMax)); } }
+
+        public static string IdOf(byte[] master) { return BitConverter.ToString(Seal.SubKey(master, "id"), 0, 8); }
+
+        public static KeyFile Make(byte[] kek, byte[] salt, byte[] master)
         {
             byte[] b = new byte[Size];
             Encoding.ASCII.GetBytes("HBX1", 0, 4, b, 0);
             b[4] = (byte)Cost; b[5] = 8; b[6] = 1;
-            Buffer.BlockCopy(BitConverter.GetBytes(gen), 0, b, 8, 4);
             Buffer.BlockCopy(Seal.SubKey(master, "id"), 0, b, 12, 8);
             Buffer.BlockCopy(salt, 0, b, 20, 32);
-            byte[] aad = new byte[Head];
-            Buffer.BlockCopy(b, 0, aad, 0, Head);
-            Buffer.BlockCopy(Seal.Wrap(kek, master, aad), 0, b, Head, Body);
-            Buffer.BlockCopy(Sum(b), 0, b, Head + Body, 8);
+            Buffer.BlockCopy(Rand.Bytes(HintAt - Extra), 0, b, Extra, HintAt - Extra);
             KeyFile k = new KeyFile();
             k.raw = b;
+            return k.WithPassword(kek, master);
+        }
+
+        // 以下几个都返回改好的新的一份，原来的不变。
+        public KeyFile WithPassword(byte[] kek, byte[] master) { return With(Main, Seal.Wrap(kek, master, Aad), Extra, Rand.Bytes(Wrapped)); }
+        public KeyFile WithExtra(byte[] kek, byte[] master) { return With(Extra, Seal.Wrap(kek, master, Aad), 0, null); }
+
+        // tries：输错几次密码就放进来，0 表示不放。
+        public KeyFile WithFree(int tries, byte[] master)
+        {
+            byte[] b = new byte[33];
+            b[0] = (byte)tries;
+            Buffer.BlockCopy(master, 0, b, 1, 32);
+            return With(Free, tries == 0 ? Rand.Bytes(HintAt - Free) : Seal.Wrap(Seal.SubKey(Salt, "free"), b, Aad), 0, null);
+        }
+
+        public KeyFile WithHint(string hint, long time)
+        {
+            byte[] b = new byte[9 + 2 * HintMax];
+            Buffer.BlockCopy(BitConverter.GetBytes(time), 0, b, 0, 8);
+            b[8] = (byte)hint.Length;
+            Encoding.Unicode.GetBytes(hint, 0, hint.Length, b, 9);
+            return With(HintAt, b, 0, null);
+        }
+
+        KeyFile With(int at, byte[] part, int at2, byte[] part2)
+        {
+            KeyFile k = new KeyFile();
+            k.raw = (byte[])raw.Clone();
+            Buffer.BlockCopy(BitConverter.GetBytes(Gen + 1), 0, k.raw, 8, 4);
+            Buffer.BlockCopy(part, 0, k.raw, at, part.Length);
+            if (part2 != null) Buffer.BlockCopy(part2, 0, k.raw, at2, part2.Length);
+            Buffer.BlockCopy(Sum(k.raw), 0, k.raw, SumAt, 8);
             return k;
         }
 
+        byte[] Slice(int at, int n)
+        {
+            byte[] b = new byte[n];
+            Buffer.BlockCopy(raw, at, b, 0, n);
+            return b;
+        }
+
+        byte[] Aad { get { byte[] b = Slice(0, Main); Array.Clear(b, 8, 4); return b; } }      // “第几次改动”会变，不算在内
+
         static byte[] Sum(byte[] b)
         {
-            using (SHA256 h = SHA256.Create()) return h.ComputeHash(b, 0, Head + Body);
+            using (SHA256 h = SHA256.Create()) return h.ComputeHash(b, 0, SumAt);
         }
 
         // 主文件坏了就用备份。两份都不能用返回 null。
@@ -205,7 +266,7 @@ namespace HideBox
                 if (b == null || b.Length != Size || Encoding.ASCII.GetString(b, 0, 4) != "HBX1") continue;
                 byte[] sum = Sum(b);
                 bool ok = true;
-                for (int i = 0; i < 8; i++) ok &= sum[i] == b[Head + Body + i];
+                for (int i = 0; i < 8; i++) ok &= sum[i] == b[SumAt + i];
                 if (!ok) continue;
                 KeyFile k = new KeyFile();
                 k.raw = b;
@@ -229,19 +290,39 @@ namespace HideBox
         }
 
         // 密码正确返回主密钥，否则返回 null。cache 避免对同一份盐重复计算。
-        public byte[] Open(string password, Dictionary<string, byte[]> cache)
+        public byte[] Open(string password, Dictionary<string, byte[]> cache, out bool extra)
         {
+            byte[] kek = Kek(password, cache), master = Seal.Unwrap(kek, Slice(Main, Wrapped), Aad);
+            extra = master == null;
+            return master ?? Seal.Unwrap(kek, Slice(Extra, Wrapped), Aad);
+        }
+
+        public byte[] Kek(string password, Dictionary<string, byte[]> cache)
+        {
+            string id = BitConverter.ToString(raw, 4, 4) + BitConverter.ToString(raw, 20, 32);
             byte[] kek;
-            if (!cache.TryGetValue(Salt, out kek))
+            if (!cache.TryGetValue(id, out kek)) cache[id] = kek = Stretch(password, Salt, raw[4], raw[5], raw[6]);
+            return kek;
+        }
+
+        // 已经输错了 wrong 次，能不能放进来。
+        public byte[] OpenFree(int wrong)
+        {
+            byte[] b = Seal.Unwrap(Seal.SubKey(Salt, "free"), Slice(Free, HintAt - Free), Aad);
+            if (b == null || b[0] > wrong) return null;
+            byte[] master = new byte[32];
+            Buffer.BlockCopy(b, 1, master, 0, 32);
+            return master;
+        }
+
+        // 现在的设置：输错几次就放进来，0 表示不放。
+        public int Tries
+        {
+            get
             {
-                byte[] salt = new byte[32];
-                Buffer.BlockCopy(raw, 20, salt, 0, 32);
-                cache[Salt] = kek = Stretch(password, salt, raw[4], raw[5], raw[6]);
+                byte[] b = Seal.Unwrap(Seal.SubKey(Salt, "free"), Slice(Free, HintAt - Free), Aad);
+                return b == null ? 0 : b[0];
             }
-            byte[] aad = new byte[Head], body = new byte[Body];
-            Buffer.BlockCopy(raw, 0, aad, 0, Head);
-            Buffer.BlockCopy(raw, Head, body, 0, Body);
-            return Seal.Unwrap(kek, body, aad);
         }
     }
 
@@ -249,6 +330,7 @@ namespace HideBox
     internal static class Places
     {
         public const string RootName = ".hbx";
+        public const int Most = 32;             // 一个分区上最多几个保险箱
         public static string ProfileBase = FindBase();
         public static Func<List<string>> Drives = LocalDrives;
 
@@ -295,13 +377,14 @@ namespace HideBox
 
         // 去掉“列出文件夹内容”的权限：资源管理器、WinRAR 进来都是拒绝访问，也防止被顺手删掉。
         // 我们自己按固定路径存取，用不到这个权限。真正的保护是加密，这一步做不成也不影响安全。
-        static void DenyListing(string root, bool profile)
+        public static void DenyListing(string root, bool profile)
         {
+            if (Fault.KeepListing) return;
             string who = Who(profile);
             try
             {
-                // 目录自身：除“列目录”(0x1) 和“删除”之外都允许；里面的东西：完全控制。
-                Fs.SetAcl(root, "D:P(A;OICI;FA;;;SY)(A;;0x1201be;;;" + who + ")(A;OICIIO;FA;;;" + who + ")");
+                // 目录自身：除“列目录”(0x1) 和“删除”之外都允许，包括以后改回权限(0x40000)；里面的东西：完全控制。
+                Fs.SetAcl(root, "D:P(A;OICI;FA;;;SY)(A;;0x1601be;;;" + who + ")(A;OICIIO;FA;;;" + who + ")");
                 TryAccess(root);
             }
             catch (HbException) { AllowListing(root, profile); }     // 有任何不顺利就恢复成普通权限
@@ -341,6 +424,12 @@ namespace HideBox
         public KeyFile Key;
         internal readonly byte[] Master;
 
+        // 伪装空间：真实空间记着它的主密钥（没有设置是 null）和已经提醒到哪一次；它自己记着什么时候被打开过。
+        public byte[] Decoy;
+        public long Told;
+        public bool IsDecoy;
+        public List<Visit> Visits = new List<Visit>();
+
         readonly byte[] indexKey, manifestKey;
         static readonly byte[] indexAad = Encoding.ASCII.GetBytes("x1");
         long seq;
@@ -355,17 +444,18 @@ namespace HideBox
 
         // ---------- 建立与加载 ----------
 
-        public static Store Create(Volume volume, KeyFile key, byte[] master)
+        public static Store Create(Volume volume, KeyFile key, byte[] master, bool isDecoy, byte[] decoy)
         {
-            return CreateIn(Places.RootFor(volume.Root), volume, key, master);
+            return CreateIn(Places.RootFor(volume.Root), volume, key, master, isDecoy, decoy);
         }
 
-        public static Store CreateIn(string root, Volume volume, KeyFile key, byte[] master)
+        public static Store CreateIn(string root, Volume volume, KeyFile key, byte[] master, bool isDecoy, byte[] decoy)
         {
             Places.Prepare(root, Places.OnProfileDrive(volume.Root));
             string dir;
             for (int i = 0; ; i++)
             {
+                if (i == Places.Most) throw new HbException("这个磁盘上的保险箱太多了。");
                 // 直接建，不先问“在不在”：根目录不许列，有的环境下查询不存在的名字会报拒绝访问。
                 dir = root + "\\" + i;
                 try { Fs.CreateDir(dir); break; }
@@ -373,6 +463,8 @@ namespace HideBox
                 if (!Fs.Exists(dir + "\\k") && !Fs.Exists(dir + "\\k2")) break;     // 上次建到一半
             }
             Store s = new Store(volume, dir, key, master);
+            s.IsDecoy = isDecoy;
+            s.Decoy = decoy;
             try
             {
                 s.TakeGate();
@@ -404,11 +496,9 @@ namespace HideBox
                 any = true;
                 byte[] plain = Seal.Unwrap(indexKey, b, indexAad);
                 if (plain == null) continue;
-                List<Item> items = new List<Item>();
-                long n = ReadIndex(plain, items);
-                if (loaded && n <= seq) continue;
-                Items.Clear(); Items.AddRange(items);
-                seq = n; loaded = true;
+                if (loaded && BitConverter.ToInt64(plain, 1) <= seq) continue;
+                ReadIndex(plain);
+                loaded = true;
             }
             if (!loaded) Rebuild(any);
         }
@@ -448,16 +538,17 @@ namespace HideBox
         public void Dispose()
         {
             if (gate != null) { gate.Dispose(); gate = null; }
-            foreach (byte[] k in new[] { Master, indexKey, manifestKey }) Array.Clear(k, 0, k.Length);
+            foreach (byte[] k in new[] { Master, indexKey, manifestKey, Decoy ?? new byte[0] }) Array.Clear(k, 0, k.Length);
         }
 
         // ---------- 索引 ----------
 
-        long ReadIndex(byte[] b, List<Item> items)
+        void ReadIndex(byte[] b)
         {
             In r = new In(b);
             if (r.ReadByte() != 1) throw new HbException("这个保险箱是用更新版本的隐匣创建的，请使用新版本打开。");
-            long n = r.ReadInt64();
+            seq = r.ReadInt64();
+            Items.Clear();
             for (int i = r.ReadInt32(); i > 0; i--)
             {
                 Item it = new Item();
@@ -465,9 +556,11 @@ namespace HideBox
                 it.Id = r.Str(); it.IsDir = r.ReadBoolean(); it.Mode = (HideMode)r.ReadByte(); it.State = (ItemState)r.ReadByte();
                 it.RelPath = r.Str(); it.Bytes = r.ReadInt64(); it.Files = r.ReadInt32(); it.HiddenAt = r.ReadInt64();
                 it.Gen = r.ReadInt32(); it.OutName = r.Str();
-                items.Add(it);
+                Items.Add(it);
             }
-            return n;
+            Decoy = r.Blob(); Told = r.ReadInt64(); IsDecoy = r.ReadBoolean();
+            Visits.Clear();
+            for (int i = r.ReadInt32(); i > 0; i--) { Visit v = new Visit(); v.Time = r.ReadInt64(); v.Alarm = r.ReadBoolean(); Visits.Add(v); }
         }
 
         public void SaveIndex()
@@ -482,6 +575,9 @@ namespace HideBox
                 o.Str(it.RelPath); o.Write(it.Bytes); o.Write(it.Files); o.Write(it.HiddenAt);
                 o.Write(it.Gen); o.Str(it.OutName);
             }
+            o.Blob(Decoy); o.Write(Told); o.Write(IsDecoy);
+            o.Write(Visits.Count);
+            foreach (Visit v in Visits) { o.Write(v.Time); o.Write(v.Alarm); }
             byte[] b = Seal.Wrap(indexKey, o.Done(), indexAad);
             seq++;      // 即使下面失败也要前进：失败的那次可能已经写进去一份了
             Fs.WriteDurable(Dir + "\\x", b);
@@ -566,11 +662,32 @@ namespace HideBox
         {
             if (Items.Count > 0) throw new HbException("还有隐藏的项目，请先全部取消隐藏。");
             if (gate != null) { gate.Dispose(); gate = null; }
+            // 密码信息最后删：中途断电的话，它仍然是一个空的保险箱，可以再来一次
+            foreach (FindEntry f in Fs.List(Dir)) if (f.Name != "k" && f.Name != "k2") Fs.Purge(Dir + "\\" + f.Name, true, null);
             Fs.Purge(Dir, true, null);
             string root = Fs.Parent(Dir);
-            Places.AllowListing(root, Places.OnProfileDrive(Volume.Root));
-            try { if (Fs.List(root).Count == 0) Fs.RemoveDir(root); }
+            bool profile = Places.OnProfileDrive(Volume.Root);
+            Places.AllowListing(root, profile);
+            try
+            {
+                foreach (FindEntry f in Fs.List(root)) if (Leftover(root + "\\" + f.Name, f)) Fs.Purge(root + "\\" + f.Name, true, null);
+                if (Fs.List(root).Count == 0) Fs.RemoveDir(root);
+                else Places.DenyListing(root, profile);     // 还有别的保险箱
+            }
             catch (FsException) { }     // 重装过系统的话可能没有权限改它，留下一个空文件夹也无妨
+        }
+
+        // 建立或移除到一半留下的：没有能用的密码信息，也没有任何项目。
+        static bool Leftover(string dir, FindEntry f)
+        {
+            return f.IsDir && !f.IsLink && KeyFile.Load(dir) == null && !Fs.List(dir).Any(x => x.IsDir);
+        }
+
+        // 连同保险箱里的内容一起删掉，不放回原位置。
+        public void Erase(Item it, Op op)
+        {
+            if (Fs.Exists(ItemDir(it))) Fs.Purge(ItemDir(it), true, op);
+            Drop(it);
         }
 
         // 从列表中去掉一个项目。如果保险箱里还有它的原件，拒绝执行。
