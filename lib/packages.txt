@@ -1,0 +1,6 @@
+wpf-ui 4.3.0 lib/net481 Wpf.Ui.dll 37d08d1e394a11ea68f7bd3129edb523dc5cce67d0917cbfbde3c4b2d14a3aa8
+wpf-ui.abstractions 4.3.0 lib/net481 Wpf.Ui.Abstractions.dll 21391df3b8764aafe002eb4e0e6a722e6f55ff781ed746a0dfc309548d9886de
+system.memory 4.6.3 lib/net462 System.Memory.dll d5e8e4866f9cfa66f7765660f84b210198893e55335487afe5ebda342c0e913d
+system.buffers 4.6.1 lib/net462 System.Buffers.dll 2d78d770c9cb997199154ae8c018b9f1d1efbc86729f7264dde6dbad2a12cac3
+system.numerics.vectors 4.6.1 lib/net462 System.Numerics.Vectors.dll 20c2fa81b8c70d651099d762954f285fd4f942e63b2d7217c145dab8d4b2f4c9
+system.runtime.compilerservices.unsafe 6.1.2 lib/net462 System.Runtime.CompilerServices.Unsafe.dll 08cbd7278b66f1e68425a82d4b97181a4130d93e3dd91831407aba7212ccdacf

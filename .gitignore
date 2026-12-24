@@ -1,0 +1,12 @@
+# 编译结果和工作目录
+/out/
+*.exe
+*.pdb
+*.zip
+
+# 从 NuGet 下载的第三方库：清单在 lib/packages.txt，运行 tools/setup.sh lib 取回
+/lib/*.dll
+
+# 本机设置
+/tools/local.sh
+.env*
