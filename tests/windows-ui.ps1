@@ -144,12 +144,14 @@ function RowButton($name, $which) {
     }
 }
 function Start-App($arguments) { $a = @{ FilePath = "$bin\HideBox.exe"; PassThru = $true }; if ($arguments) { $a.ArgumentList = $arguments }; Start-Process @a }
-function Open-App($exe = "$bin\HideBox.exe") {
+function Open-App($exe = "$bin\HideBox.exe", $ready = 'Pass1') {
     $t = Get-Date; $script:app = Start-Process $exe -PassThru
     Wait-For '窗口' 60 { $app.Refresh(); $app.MainWindowHandle -ne 0 } | Out-Null; $a = ((Get-Date) - $t).TotalSeconds
-    Id 'Pass1' 60 | Out-Null; $b = ((Get-Date) - $t).TotalSeconds
-    Write-Host ('  启动：{0:0.0} 秒出现窗口，{1:0.0} 秒可以输入密码，处理器用时 {2:0.0} 秒' -f $a, $b, $app.TotalProcessorTime.TotalSeconds)
+    Id $ready 60 | Out-Null; $b = ((Get-Date) - $t).TotalSeconds
+    Write-Host ('  启动：{0:0.0} 秒出现窗口，{1:0.0} 秒可以操作，处理器用时 {2:0.0} 秒' -f $a, $b, $app.TotalProcessorTime.TotalSeconds)
 }
+# 像点窗口右上角的叉那样关闭
+function Close-App { $app.Refresh(); [void]$app.CloseMainWindow(); if (-not $app.WaitForExit(60000)) { throw '关闭窗口以后，程序没有退出' } }
 function Try-Password($pw) { Enter 'Pass1' $pw; Press (Id 'LockButton') }
 function Unlock($pw) { Try-Password $pw; Id 'SettingsButton' | Out-Null }
 function Lock { Press (Id 'LockNowButton'); Id 'Pass1' | Out-Null }
@@ -309,16 +311,18 @@ try {
     Press (Reach 'PrintCard'); Enter 'OldPass' $password; Answer '下一步'; Id 'PrintName' | Out-Null; Start-Sleep 1; Shot '密码卡-设置页'; Answer '取消'
 
     Write-Host '--- 伪装空间'
-    Press (Reach 'MakeDecoy'); Enter 'NewPass1' $password; Enter 'NewPass2' $password; Answer '建立'; Says '这个密码已经用过了'
+    Press (Reach 'MakeDecoy'); Answer '建立'; Says '请输入警报密码'; Enter 'NewPass1' $password; Enter 'NewPass2' $password; Answer '建立'; Says '这个密码已经用过了'
     Enter 'NewPass1' $alarm; Enter 'NewPass2' $alarm; Start-Sleep 1; Shot '设置伪装空间'
     Timed '建立伪装空间并编好文件' { Answer '建立'; Named '进去布置' 60 | Out-Null }; Start-Sleep 1; Shot '伪装空间建好了'
     Answer '进去布置'; Press (RowButton '家庭账本' 0); Back $scene; Start-Sleep 2; Shot '布置伪装空间'
     Get-ChildItem $scene -Recurse -File | ForEach-Object { Write-Host "    $($_.FullName)  $($_.Length)  $($_.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" }
     Press (Id 'ArrangeDone'); Gone $scene; Reach 'CloseDecoy' | Out-Null; Shot '设置页-有伪装空间'
+    Press (Reach 'ChangePassword'); Enter 'OldPass' $password; Answer '修改'; Says '有伪装空间时不能没有密码'; Shot '有伪装空间时清除密码'; Answer '取消'
     Press (Id 'BackButton'); Lock
     Unlock $alarm; RowButton '家庭账本' 0 | Out-Null; Start-Sleep 1; $t = Texts; Shot '警报密码'
     Must (-not ($t -match '私人相册|影视|伪装')) '用警报密码进去，只看得到准备好的东西'
     Press (Id 'SettingsButton'); Reach 'MakeDecoy' | Out-Null; $t = Texts; Must ($t.Contains('没有设置。别人逼你说出密码时') -and -not $t.Contains('警报密码以后')) '那里的设置页显示没有伪装空间'; Shot '警报密码-设置页'
+    Press (Reach 'ChangePassword'); Enter 'OldPass' $alarm; Answer '修改'; Answer '清除密码'; Says '现在不能清除密码'; Answer '知道了'
     Press (Id 'BackButton'); Lock
     Try-Password $old; Says '密码不对'; Says '外婆家的门牌号'; Start-Sleep 1; Shot '密码不对'
     Try-Password 'guess-2'; Start-Sleep 3; Must (@(Elements $AE::AutomationIdProperty 'Pass1').Count -eq 1) '第二次输错，还在锁定页'
@@ -361,6 +365,29 @@ try {
     Press (Reach 'RemoveAll'); Start-Sleep 1; Shot '移除'
     Answer '移除'; Answer '退出'; Must $app.WaitForExit(10000) '移除后退出'
     Must (-not (Test-Path 'D:\.hbx') -and -not (Test-Path "$env:LOCALAPPDATA\.hbx") -and -not (Test-Path 'HKCU:\Software\Classes\Directory\shell\HideBox') -and -not (Test-Path 'HKCU:\Software\HideBox')) '保险箱、右键菜单和外观设置都清干净了'
+
+    Write-Host '--- 不设密码、清除密码'
+    Open-App; Press (Id 'LockButton'); Named '不设密码' | Out-Null; Start-Sleep 1; Shot '不设密码'
+    Answer '回去设一个'; Must ((Id 'LockButton').Current.Name -eq '开始使用') '可以反悔，回去设一个'
+    Press (Id 'LockButton'); Answer '不设密码'; Id 'AddFolder2' 90 | Out-Null; Start-Sleep 1; Shot '没有密码的空列表'
+    Must (-not @(Elements $AE::AutomationIdProperty 'LockNowButton').Count) '没有密码，就没有「锁定」按钮'
+    Close-App
+    $app = Start-App "/hide `"$album`""; Named '开始隐藏' 60 | Out-Null; Must ((Texts).Contains('普通软件找不到，也打不开')) '程序没开着时从右键菜单隐藏，不用密码，直接问怎么藏'
+    Answer '开始隐藏'; Hidden $album; $found = @(Outside); Must (-not ($found -match '相册|日记|旅行')) "没有密码时藏起来的，dir、列目录、7-Zip 也都找不到 $($found -match '相册|日记|旅行')"
+    Press (RowButton '私人相册' 0); Back $album; Must ((Digest $album) -eq $want1) '点一下就在原位打开，内容一致'
+    Close-App; Must (-not (Test-Path $album)) '关闭窗口时，打开着的自动藏回去'
+    Open-App -ready 'SettingsButton'; RowButton '私人相册' 0 | Out-Null; Must (-not @(Elements $AE::AutomationIdProperty 'LockButton').Count) '再打开，直接就是列表'; Start-Sleep 1; Shot '没有密码-直接进列表'
+    Press (Id 'SettingsButton'); Reach 'MenuSwitch' | Out-Null; $t = Texts; Must ($t.Contains('没有设置。谁打开隐匣') -and $t.Contains('要先设置密码，才能用') -and -not $t.Contains('密码卡')) '设置页说明了没有密码'; Shot '没有密码-设置页'
+    Press (Reach 'ChangePassword'); Answer '设置'; Says '请输入密码'; Enter 'NewPass1' 'short'; Enter 'NewPass2' 'short'; Answer '设置'; Says '密码至少要 6 位'
+    Enter 'NewPass1' $password; Enter 'NewPass2' $password; Start-Sleep 1; Shot '重新设密码'; Answer '设置'; Says '密码设好了'
+    Press (Id 'BackButton'); Lock; Press (Id 'LockButton'); Says '请输入密码'; Try-Password 'not-this-one'; Says '密码不对'; Unlock $password; RowButton '私人相册' 0 | Out-Null; Must $true '设好以后要输对密码才能进去'
+    Press (Id 'SettingsButton'); Press (Reach 'ChangePassword'); Answer '修改'; Says '请输入当前密码'; Enter 'OldPass' 'not-this-one'; Answer '修改'; Says '当前密码不对'
+    Enter 'OldPass' $password; Answer '修改'; Named '保留密码' | Out-Null; Start-Sleep 1; Shot '清除密码'; Answer '保留密码'
+    Must (-not (Texts).Contains('没有设置。谁打开隐匣')) '选「保留密码」，密码还在'
+    Press (Reach 'ChangePassword'); Enter 'OldPass' $password; Answer '修改'; Answer '清除密码'; Says '密码清除了'; Says '没有设置。谁打开隐匣'; Shot '清除密码以后'
+    Close-App; Open-App -ready 'SettingsButton'; Press (RowButton '私人相册' 0); Back $album; Must ((Digest $album) -eq $want1) '清除密码以后，打开隐匣不用再输入，内容一致'
+    PutBack $album; Must ((Digest $album) -eq $want1) '放回以后内容一致'
+    Press (Id 'SettingsButton'); Press (Reach 'RemoveAll'); Answer '移除'; Answer '退出'; Must $app.WaitForExit(10000) '没有密码的保险箱也能移除'
 
     Write-Host '--- 很小的屏幕'
     # 相当于 1080p 的笔记本用 175% 以上的缩放

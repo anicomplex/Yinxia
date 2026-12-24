@@ -2,7 +2,7 @@
 # 全部约 3 分钟；用 OPS="hide open" 之类可以只跑一部分。space- 开头的是伪装空间、密码和提示的改动。
 . "$(dirname "$0")/env.sh"; cd "$SP/t"; mkdir -p faults; rm -f faults/*
 LANES=5; lane base; for i in $(seq 1 $LANES); do lane f$i; rm -rf $LANE/drive_c/hf-*; done
-OPS=${OPS:-"hide open rehide unhide stash hide-merge rehide-merge stash-merge space-make space-delete space-return space-alarm space-tries space-wrong space-hint space-password"}
+OPS=${OPS:-"hide open rehide unhide stash hide-merge rehide-merge stash-merge space-make space-delete space-return space-alarm space-tries space-wrong space-hint space-password space-clear space-set"}
 for part in 0 1 2; do for kind in crash fail; do for op in $OPS; do for mode in full quick; do
   [[ $op = space-* && $mode = quick ]] || echo "$kind $op $mode $part 3"
 done; done; done; done > jobs.txt

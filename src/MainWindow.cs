@@ -39,6 +39,7 @@ namespace HideBox
         string view;                        // 现在显示的是哪一页
         int wrong;                          // 连续输错了几次密码
         bool creating, busy, leaving, ending, closeLater;
+        bool guarded, free;                 // 有没有要密码的、不用密码的保险箱
         Op working;                         // 正在后台做的操作
         Task job;
 
@@ -66,7 +67,7 @@ namespace HideBox
             Action<bool> moved = delegate (bool opened)
             {
                 if (!opened) Untoast();
-                if (session == null && !card.IsOpen && !sheet.IsOpen) pass1.Focus();
+                if (session == null && !card.IsOpen && !sheet.IsOpen) FocusLock();
                 Drift();
             };
             card = new Dialog(Get<FrameworkElement>("Overlay"), Get<FrameworkElement>("Card"), Get<FrameworkElement>("CardButtons"), moved);
@@ -125,13 +126,19 @@ namespace HideBox
                 Fit(h);
                 Look.Apply(Window);
             };
-            Window.Loaded += delegate { Shell.RepairMenu(); pass1.Focus(); Drift(); };
+            Window.Loaded += delegate
+            {
+                Shell.RepairMenu();
+                Drift();
+                if (session == null) FocusLock(); else Do(Entered);
+            };
             Window.Activated += delegate { Drift(); };
             Window.Deactivated += delegate { Drift(); };
             Window.StateChanged += delegate { Drift(); };
             app.SessionEnding += delegate { Shutdown(); };
 
             ShowLock(false);
+            if (free) Straight();
         }
 
         // ==================== 小工具 ====================
@@ -426,27 +433,52 @@ namespace HideBox
 
         // ==================== 解锁 ====================
 
+        // 一启动、解锁之后、改过密码之后都看一次。没有要密码的，“锁定”就没有意义，不显示。
+        void SeeKinds()
+        {
+            Session.Kinds(out guarded, out free);
+            Show("LockNowButton", guarded);
+        }
+
+        // 没有设置密码：窗口一出来就是列表，不经过锁定页。打不开的话留在锁定页，说明原因，可以再试。
+        void Straight()
+        {
+            try { session = Session.Unlock("", 0); }
+            catch (Exception e) { LockNote(Explain(e)); }
+            if (session == null) return;
+            Prepare(session);
+            GoTo("MainView", 0, 14);
+        }
+
         // fresh：不解锁原来的，另建一个新的保险箱。
         void ShowLock(bool fresh)
         {
-            creating = fresh || !Session.AnyVault();
+            SeeKinds();
+            creating = fresh || !(guarded || free);
+            bool ask = creating || guarded;         // 要不要密码框
             pass1.Clear(); pass2.Clear();
             Get<TextBox>("HintBox").Text = "";
             SetText("LockTitle", creating ? "设置密码" : "已锁定");
-            Get<ContentControl>("LockButton").Content = creating ? "开始使用" : "解锁";
+            Get<ContentControl>("LockButton").Content = creating ? "开始使用" : free ? "打开" : "解锁";
             foreach (string n in new[] { "NewPanel", "MakeLink", "LockWarning" }) Show(n, creating);
-            pass1.Label = creating ? "密码（至少 6 位）" : "密码";
-            Show("HintLink", !creating && Session.Hint().Length > 0);
+            pass1.Label = creating ? "密码（至少 6 位，不想要就空着）" : free ? "密码（可以空着）" : "密码";
+            Show("Pass1", ask);
+            Show("HintLink", !creating && ask && Session.Hint().Length > 0);
             Show("ForgotLink", !creating);
             Show("BackLink", fresh);
-            Show("LockLinks", !creating || fresh);
+            Show("LockLinks", fresh || (!creating && ask));
             Show("HintCard", false);
             LockHint();
             LockNote(null);
             Get<UIElement>("LockView").Opacity = 1;
             GoTo("LockView", 0, 14);
             lockLogo.Open(false);
-            pass1.Focus();
+            FocusLock();
+        }
+
+        void FocusLock()
+        {
+            if (Get<UIElement>("Pass1").Visibility == Visibility.Visible) pass1.Focus(); else Get<UIElement>("LockButton").Focus();
         }
 
         // 密码提示：点了才显示，输错一次之后自动显示。
@@ -472,11 +504,11 @@ namespace HideBox
 
         void LockHint()
         {
-            string s = creating ? "以后用它打开隐藏的文件和文件夹" : "输入密码，查看并打开隐藏的项目";
-            string show = asks.LastOrDefault(a => a[0] == 'S');
+            string s = creating ? "以后用它打开隐藏的文件和文件夹" : !free ? "输入密码，查看并打开隐藏的项目" : guarded ? "空着，就打开没有密码的那个保险箱" : "没有设置密码，点“打开”就行";
+            string first = free ? "点“打开”，" : "输入密码，", show = asks.LastOrDefault(a => a[0] == 'S');
             List<string> hide = asks.Where(a => a[0] == 'H').ToList();
-            if (!creating && show != null) s = "输入密码，打开" + Quote(show.Substring(1)) + "里隐藏的项目";
-            else if (!creating && hide.Count > 0) s = "输入密码，隐藏" + Quote(Fs.NameOf(hide[0].Substring(1).TrimEnd('\\'))) + (hide.Count > 1 ? "等 " + hide.Count + " 项" : "");
+            if (!creating && show != null) s = first + "打开" + Quote(show.Substring(1)) + "里隐藏的项目";
+            else if (!creating && hide.Count > 0) s = first + "隐藏" + Quote(Fs.NameOf(hide[0].Substring(1).TrimEnd('\\'))) + (hide.Count > 1 ? "等 " + hide.Count + " 项" : "");
             SetText("LockHint", s);
         }
 
@@ -504,10 +536,15 @@ namespace HideBox
         async Task EnterPassword()
         {
             string pw = pass1.Text, hint = Get<TextBox>("HintBox").Text.Trim();
-            if (creating && pw.Length < 6) { LockNote("密码至少要 6 位"); pass1.Focus(); return; }
-            if (creating && pw != pass2.Text) { LockNote("两次输入的密码不一样"); pass2.Focus(); return; }
-            if (creating && hint.IndexOf(pw, StringComparison.OrdinalIgnoreCase) >= 0) { LockNote("提示里写着密码。它谁都能看到，换个说法吧"); Get<UIElement>("HintBox").Focus(); return; }
-            if (pw.Length == 0) { LockNote("请输入密码"); pass1.Focus(); return; }
+            bool none = pw.Length == 0 && pass2.Text.Length == 0;       // 不要密码
+            if (creating && !none)
+            {
+                if (pw.Length < 6) { LockNote("密码至少要 6 位"); pass1.Focus(); return; }
+                if (pw != pass2.Text) { LockNote("两次输入的密码不一样"); pass2.Focus(); return; }
+                if (hint.IndexOf(pw, StringComparison.OrdinalIgnoreCase) >= 0) { LockNote("提示里写着密码。它谁都能看到，换个说法吧"); Get<UIElement>("HintBox").Focus(); return; }
+            }
+            if (creating && none && await AskSafe("不设密码？", noPassword + "以后想要密码，随时可以在“设置”里加上。", "回去设一个", "不设密码") != 1) return;
+            if (!creating && none && !free) { LockNote("请输入密码"); pass1.Focus(); return; }
 
             Session s = null;
             if (creating)
@@ -524,8 +561,9 @@ namespace HideBox
             else
             {
                 ButtonBase b = Get<ButtonBase>("LockButton");
+                object was = b.Content;
                 b.IsEnabled = false;
-                b.Content = "正在解锁…";
+                b.Content = none ? "正在打开…" : "正在解锁…";
                 Ring(true);
                 Exception bad = null;
                 int n = wrong + 1;
@@ -533,7 +571,7 @@ namespace HideBox
                 catch (Exception e) { bad = e; }
                 Ring(false);
                 b.IsEnabled = true;
-                b.Content = "解锁";
+                b.Content = was;
                 if (bad != null) { LockNote(Explain(bad)); return; }
                 if (s == null)
                 {
@@ -550,6 +588,7 @@ namespace HideBox
             wrong = 0;
             session = s;
             Prepare(s);
+            SeeKinds();
             pass1.Clear(); pass2.Clear();
             lockLogo.Open(true);
             await Motion.Wait(300);
@@ -558,10 +597,19 @@ namespace HideBox
             await Motion.Wait(150);
             rows.Clear();
             GoTo("MainView", 0, 14);
+            await Entered();
+        }
+
+        // 刚打开保险箱：哪些磁盘没能打开，伪装空间有没有人进去过，上次有没有没做完的。
+        async Task Entered()
+        {
             if (session.Problems.Count > 0) await Ask("有的磁盘没能打开", string.Join("\n\n", session.Problems.ToArray()), "知道了");
             await CheckVisits();
             await Finish();
         }
+
+        // 不设密码、清除密码之前，都要先说清楚。
+        const string noPassword = "谁在这台电脑上打开隐匣，都能看到里面有什么，也都能打开。\n\n东西照样会藏好：资源管理器、搜索和 WinRAR 还是看不到。";
 
         static void Prepare(Session s)
         {
@@ -943,7 +991,7 @@ namespace HideBox
             full.IsEnabled = low == null;
             full.IsChecked = low == null;
             quick.IsChecked = low != null;
-            SetText("ModeFullText", "内容和名字全部加密，拆下硬盘也读不出来。" + (low == null
+            SetText("ModeFullText", (session.NoPassword ? "内容和名字全部加密，普通软件找不到，也打不开。" : "内容和名字全部加密，拆下硬盘也读不出来。") + (low == null
                 ? (seconds < 60 ? "不到 1 分钟就能完成" : "大概需要 " + Left(seconds).Replace("约 ", "")) + (list.Max(t => t.Survey.Bytes) < 1 << 20 ? "。" : "，期间要占用 " + Text.Size(list.Max(t => t.Survey.Bytes)) + " 空闲空间，完成后归还。")
                 : low + "。"));
             SetText("ModeQuickText", "几乎马上完成，不占空间，适合特别大的文件夹。名字和每个文件的开头会加密，普通软件搜不到也打不开；但懂行的人用专业工具，有可能恢复出一部分内容。");

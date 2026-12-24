@@ -71,7 +71,7 @@ if ($Part -like 'fault*') {
     Head '断电和出错测试'
     $third = $Part.Substring(5)
     $jobs = foreach ($kind in 'crash', 'fail') { foreach ($op in 'hide', 'open', 'rehide', 'unhide', 'stash', 'hide-merge', 'rehide-merge', 'stash-merge') { foreach ($mode in 'full', 'quick') { "$kind $op $mode $third 3" } } }
-    $jobs += foreach ($kind in 'crash', 'fail') { foreach ($op in 'make', 'delete', 'return', 'alarm', 'tries', 'wrong', 'hint', 'password') { "$kind space-$op full $third 3" } }      # 伪装空间、密码和提示的改动
+    $jobs += foreach ($kind in 'crash', 'fail') { foreach ($op in 'make', 'delete', 'return', 'alarm', 'tries', 'wrong', 'hint', 'password', 'clear', 'set') { "$kind space-$op full $third 3" } }      # 伪装空间、密码和提示的改动
     $f = Test-Engine $jobs 'fault' 8 600; $bad += $f
     Show 'fault-*.txt'; Write-Host "任务 $($jobs.Count) 个，失败 $(@($f).Count) 个"
 }

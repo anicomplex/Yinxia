@@ -329,7 +329,7 @@
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,12">
           <ContentControl x:Name="EmptyLogo" Focusable="False" HorizontalAlignment="Center"/>
           <TextBlock Text="把要隐藏的文件或文件夹拖到这里" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,22,0,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-          <TextBlock Text="隐藏后，它会从原来的位置彻底消失；输入密码打开时，又回到原来的位置" HorizontalAlignment="Center" Margin="0,8,0,24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+          <TextBlock Text="隐藏后，它会从原来的位置彻底消失；在这里点“打开”，又回到原来的位置" HorizontalAlignment="Center" Margin="0,8,0,24" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
             <ui:Button x:Name="AddFolder2" Content="选择文件夹" Appearance="Primary" Height="36" Icon="{ui:SymbolIcon FolderAdd24}"/>
             <ui:Button x:Name="AddFile2" Content="选择文件" Margin="8,0,0,0" Height="36" Icon="{ui:SymbolIcon DocumentAdd24}"/>

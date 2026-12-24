@@ -150,14 +150,22 @@ namespace HideBox
                 Switch("动效", "MotionSwitch", Look.Motion, delegate (bool on) { Look.Motion = on; Look.Save(); Drift(); }), false);
 
             string hint = Session.Hint();
+            bool none = session.NoPassword;
             Head(p, "密码");
-            Line(p, Ui.SymbolRegular.Key24, "密码", "很快就能改完，不需要重新加密文件", Button("修改", "ChangePassword", ChangePassword), false);
-            Line(p, Ui.SymbolRegular.Lightbulb24, "密码提示", hint.Length > 0 ? hint : "没有设置。输错密码时显示，帮你想起来", Button(hint.Length > 0 ? "修改" : "设置", "EditHint", EditHint), false);
-            Line(p, Ui.SymbolRegular.Print24, "密码卡", "把密码打印在纸上收好。忘了密码，没有别的办法找回", Button("打印", "PrintCard", Print), false);
+            Line(p, Ui.SymbolRegular.Key24, "密码", none ? "没有设置。谁打开隐匣，都能看到并打开里面的东西" : "很快就能改完，不需要重新加密文件。新密码留空，就是清除密码", Button(none ? "设置" : "修改", "ChangePassword", ChangePassword), false);
+            if (!none)
+            {
+                Line(p, Ui.SymbolRegular.Lightbulb24, "密码提示", hint.Length > 0 ? hint : "没有设置。输错密码时显示，帮你想起来", Button(hint.Length > 0 ? "修改" : "设置", "EditHint", EditHint), false);
+                Line(p, Ui.SymbolRegular.Print24, "密码卡", "把密码打印在纸上收好。忘了密码，没有别的办法找回", Button("打印", "PrintCard", Print), false);
+            }
 
             Head(p, "伪装空间");
             if (!session.HasDecoy)
-                Line(p, Ui.SymbolRegular.Incognito24, "伪装空间", "没有设置。别人逼你说出密码时，告诉他另一个“警报密码”，打开的是一个假的保险箱", Button("设置", "MakeDecoy", MakeDecoy), false);
+            {
+                Ui.Button make = Button("设置", "MakeDecoy", MakeDecoy);
+                make.IsEnabled = !none;
+                Line(p, Ui.SymbolRegular.Incognito24, "伪装空间", (none ? "要先设置密码，才能用。" : "没有设置。") + "别人逼你说出密码时，告诉他另一个“警报密码”，打开的是一个假的保险箱", make, false);
+            }
             else DecoyLines(p);
 
             Head(p, "其他");
@@ -171,7 +179,7 @@ namespace HideBox
             remove.IsEnabled = !any && !decoy;
             Line(p, Ui.SymbolRegular.Delete24, "不再使用隐匣", any ? "要先把列表里的项目都“永久放回原处”，才能移除" : decoy ? "要先关闭伪装空间，才能移除" : "删掉保险箱、密码信息和右键菜单。之后把 HideBox.exe 删掉就行了", remove, false);
 
-            TextBlock about = Label("隐匣 1.0  ·  界面使用开源项目 WPF UI（MIT 许可）", 12, "TextFillColorTertiaryBrush");
+            TextBlock about = Label("隐匣 1.1  ·  界面使用开源项目 WPF UI（MIT 许可）", 12, "TextFillColorTertiaryBrush");
             about.Margin = new Thickness(2, 18, 0, 0);
             p.Children.Add(about);
 
@@ -211,7 +219,7 @@ namespace HideBox
 
         async Task Remove()
         {
-            if (await Ask("不再使用隐匣？", "会删掉空的保险箱、密码信息和右键菜单。以后想再用，重新打开 HideBox.exe 设置密码就行。", "移除", "取消") != 0) return;
+            if (await Ask("不再使用隐匣？", "会删掉空的保险箱、密码信息和右键菜单。以后想再用，重新打开 HideBox.exe 就行。", "移除", "取消") != 0) return;
             Exception e = await Work("正在移除", delegate (Op op) { session.Destroy(); Shell.SetMenu(false); Look.Forget(); });
             if (e != null) { await Ask("没能完成", Explain(e), "知道了"); return; }
             await Ask("已经移除", "现在可以把 HideBox.exe 删掉了。", "退出");
@@ -239,35 +247,49 @@ namespace HideBox
             return false;
         }
 
-        // 新密码填好了没有。
-        bool NewIsGood()
+        // 新密码填好了没有。blank：两个都空着时怎么说，null 表示可以空着。
+        bool NewIsGood(string blank)
         {
-            if (newPass1.Text.Length < 6) return Wrong("密码至少要 6 位", newPass1);
-            return newPass1.Text == newPass2.Text || Wrong("两次输入的密码不一样", newPass2);
+            string a = newPass1.Text, b = newPass2.Text;
+            if (a.Length + b.Length == 0) return blank == null || Wrong(blank, newPass1);
+            if (a.Length < 6) return Wrong("密码至少要 6 位", newPass1);
+            return a == b || Wrong("两次输入的密码不一样", newPass2);
         }
 
+        // 修改密码；还没有密码的话，设一个；新密码留空，就是清除密码。
         async Task ChangePassword()
         {
-            Fields(true, "新密码（至少 6 位）", "再输入一次新密码");
+            bool first = session.NoPassword, clear = false;
+            if (first) Fields(false, "密码（至少 6 位）", "再输入一次");
+            else Fields(true, "新密码（至少 6 位，留空就清除密码）", "再输入一次新密码");
             List<string> failed = null;
-            int r = await AskWith("修改密码", "新密码同样没有找回办法，请务必记牢。", "PasswordPanel", oldPass.Focus, async delegate
+            int r = await AskWith(first ? "设置密码" : "修改密码", first ? "忘了密码，没有任何找回办法，请务必记牢。" : "新密码同样没有找回办法，请务必记牢。", "PasswordPanel", first ? (Action)newPass1.Focus : oldPass.Focus, async delegate
             {
                 string a = oldPass.Text, b = newPass1.Text;
-                if (a.Length == 0) return Wrong("请输入当前密码", oldPass);
-                if (!NewIsGood()) return false;
-                if (Session.Hint().IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0) return Wrong("密码提示里就写着它。换一个密码，或者先去改提示", newPass1);
-                Note("PasswordNote", "正在修改…", false);
-                bool right = false;
+                if (!first && a.Length == 0) return Wrong("请输入当前密码", oldPass);
+                if (!NewIsGood(first ? "请输入密码" : null)) return false;
+                clear = b.Length == 0;
+                if (clear && session.HasDecoy) return Wrong("有伪装空间时不能没有密码。请先关闭伪装空间，再来清除", null);
+                if (!clear && Session.Hint().IndexOf(b, StringComparison.OrdinalIgnoreCase) >= 0) return Wrong("密码提示里就写着它。换一个密码，或者先去改提示", newPass1);
+                Note("PasswordNote", clear ? "正在核对当前密码…" : first ? "正在设置…" : "正在修改…", false);
+                bool right = first;
                 Exception bad = null;
-                try { await Task.Run(delegate { right = session.CheckPassword(a); if (right) failed = session.ChangePassword(b); }); }
+                try { await Task.Run(delegate { right = right || session.CheckPassword(a); if (right && !clear) failed = session.ChangePassword(b); }); }
                 catch (Exception x) { bad = x; }
-                if (bad != null) return Wrong("没有改成，旧密码照旧。" + Explain(bad), null);
+                if (bad != null) return Wrong((first ? "没有设成。" : "没有改成，旧密码照旧。") + Explain(bad), null);
                 return right || Wrong("当前密码不对", oldPass);
-            }, "修改", "取消");
+            }, first ? "设置" : "修改", "取消");
             Fields(true, null, null);
             if (r != 0) return;
-            if (failed.Count > 0) await Ask("密码改好了，但有的磁盘没改成", string.Join("、", failed.ToArray()) + " 上的保险箱还没换成新密码。下次用新密码解锁时会自动换；如果到时看不到上面的项目，请用旧密码再试。", "知道了");
-            else Toast(Session.Hint().Length > 0 ? "密码改好了。密码提示要不要也改一下？" : "密码改好了");
+            if (clear)
+            {
+                if (await AskSafe("清除密码？", "以后打开隐匣不用再输入密码。" + noPassword + "\n\n" + (Session.Hint().Length > 0 ? "密码提示会一起去掉。" : "") + "以后想要密码，随时可以再设。", "保留密码", "清除密码") != 1) return;
+                if (!await Try("正在清除密码", delegate (Op op) { failed = session.ChangePassword(""); })) return;
+            }
+            SeeKinds();
+            string done = clear ? "密码清除了" : first ? "密码设好了" : "密码改好了", disks = string.Join("、", failed.ToArray());
+            if (failed.Count > 0) await Ask(done + "，但有的磁盘没改成", disks + " 上的保险箱还是老样子。下次" + (clear ? "打开隐匣" : "用新密码解锁") + "时会自动改" + (first ? "。" : "；如果到时看不到上面的项目，请用旧密码再试。"), "知道了");
+            else Toast(done + (clear ? "，以后打开隐匣不用再输入" : first ? "。最好打印一张密码卡收好" : Session.Hint().Length > 0 ? "。密码提示要不要也改一下？" : ""));
         }
 
         async Task EditHint()
@@ -504,7 +526,7 @@ namespace HideBox
             box.SelectedIndex = 1;
             int r = await AskWith("设置伪装空间", "别人逼你说出密码时，告诉他警报密码。打开的是另一个保险箱，样子和平时一模一样，里面只有你准备的这些，真正隐藏的东西不会出现。", "PasswordPanel ScenePanel", newPass1.Focus, async delegate
             {
-                if (!NewIsGood()) return false;
+                if (!NewIsGood("请输入警报密码")) return false;
                 string pw = newPass1.Text;
                 int tries = tryCounts[box.SelectedIndex];
                 Note("PasswordNote", "正在建立…", false);
@@ -544,7 +566,7 @@ namespace HideBox
             Fields(false, "新的警报密码（至少 6 位）", "再输入一次");
             int r = await AskWith("修改警报密码", null, "PasswordPanel", newPass1.Focus, async delegate
             {
-                if (!NewIsGood()) return false;
+                if (!NewIsGood("警报密码不能空着。不想要它了，就关闭伪装空间")) return false;
                 string pw = newPass1.Text;
                 Exception bad = null;
                 try { await Task.Run(delegate { session.SetDecoyPassword(pw); }); }

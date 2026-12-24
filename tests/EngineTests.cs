@@ -248,7 +248,7 @@ namespace HideBox
             {
                 Put(p, Data(size, size));
                 SortedDictionary<string, string> before = Print(p);
-                Session s = Session.AnyVault() ? Reopen(null, "pw") : Session.Create("pw", "");
+                Session s = Kinds() != "" ? Reopen(null, "pw") : Session.Create("pw", "");
                 Item it = s.Hide(p, mode, New());
                 True(!Fs.Exists(p), "单文件隐藏");
                 s.Open(it, false, New());
@@ -645,7 +645,7 @@ namespace HideBox
             Throws<HbException>(delegate { s.Destroy(); }, "还有项目时不能移除");
             s.Unhide(it, false, New());
             s.Destroy();
-            True(Fs.List(area + "\\profile").Count == 0 && !Session.AnyVault(), "移除后不应留下任何东西");
+            True(Fs.List(area + "\\profile").Count == 0 && Kinds() == "", "移除后不应留下任何东西");
             s.Dispose();
             Fs.RetryDelay = 150;
         }
@@ -1005,6 +1005,120 @@ namespace HideBox
             finally { Tidy(dwork, "D:\\.hbx"); }
         }
 
+        // 锁定页要问的：有哪几种保险箱。
+        static string Kinds()
+        {
+            bool guarded, free;
+            Session.Kinds(out guarded, out free);
+            return (guarded ? "要密码" : "") + (free ? "不用密码" : "");
+        }
+
+        // 不设密码、清除密码、再设上。
+        static void NoPassword()
+        {
+            Fresh("none");
+            string dwork = "D:\\np-" + Rand.Hex(3), root = Places.RootFor("C:\\");
+            Func<List<string>> both = delegate { return new List<string> { "C:\\", "D:\\" }; }, onlyC = delegate { return new List<string> { "C:\\" }; }, onlyD = delegate { return new List<string> { "D:\\" }; };
+            Places.Drives = both;
+            try
+            {
+                Wipe("D:\\.hbx");
+                Sample(area + "\\C的", true); Sample(dwork + "\\D的", true);
+                SortedDictionary<string, string> a = Print(area + "\\C的"), b = Print(dwork + "\\D的");
+                True(Kinds() == "" && Session.Unlock("", 0) == null, "还没有保险箱");
+                Session s = Session.Create("原来的密码", "小时候的狗");
+                s.Hide(area + "\\C的", HideMode.Full, New());
+                s.Hide(dwork + "\\D的", HideMode.Quick, New());
+                True(!s.NoPassword, "有密码");
+                s.Dispose();
+                True(Kinds() == "要密码" && Session.Unlock("", 99) == null, "有密码的时候，空着进不去");
+
+                // 清除：两个盘都不用密码了，旧密码作废，提示也没了，内容不变
+                s = In("原来的密码", 0);
+                True(s.ChangePassword("").Count == 0 && s.NoPassword && Session.Hint() == "", "清除密码，提示一起去掉");
+                s.Dispose();
+                True(Kinds() == "不用密码" && Session.Unlock("原来的密码", 99) == null, "旧密码作废");
+                foreach (Func<List<string>> d in new[] { onlyC, onlyD }) { Places.Drives = d; True(Kinds() == "不用密码", "每个盘都清除了"); }
+                Places.Drives = both;
+                s = In("", 0);
+                True(Names(s) == "C的,D的", "空着就能打开");
+                foreach (Item i in s.Items) s.Open(i, false, New());
+                Same(a, Print(area + "\\C的"), "清除密码后打开 C 盘的"); Same(b, Print(dwork + "\\D的"), "清除密码后打开 D 盘的");
+                foreach (Item i in s.Items) s.Rehide(i, New());
+                NoLeak(root + "\\0", secrets); NoLeak(root + "\\0", "小时候的狗");
+                Throws<HbException>(delegate { s.MakeDecoy("警报密码", 3); }, "没有密码时不能建伪装空间");
+                True(!s.HasDecoy, "没建成就是没有");
+
+                // 再设上：马上又要密码
+                True(s.ChangePassword("后来的密码").Count == 0 && !s.NoPassword, "再设上");
+                s.SetHint("新提示");
+                s.Dispose();
+                True(Kinds() == "要密码" && Session.Unlock("", 99) == null && Session.Hint() == "新提示" && Peek("后来的密码", 0) == "C的,D的", "又要密码了");
+
+                // 清除时 D 盘没插着：插上以后自动跟上
+                Places.Drives = onlyC;
+                s = In("后来的密码", 0); s.ChangePassword(""); s.Dispose();
+                Places.Drives = both;
+                True(Kinds() == "不用密码" && Peek("", 0) == "C的,D的", "D 盘自动跟上");
+                Places.Drives = onlyD;
+                True(Kinds() == "不用密码", "D 盘也清除了");
+                // 设上时 D 盘没插着：插上以后，以新的为准
+                Places.Drives = onlyC;
+                s = In("", 0); s.ChangePassword("第三个密码"); s.Dispose();
+                Places.Drives = both;
+                True(Kinds() == "要密码" && Session.Unlock("", 99) == null && Peek("第三个密码", 0) == "C的,D的", "D 盘上旧的不算数");
+                Places.Drives = onlyD;
+                True(Kinds() == "要密码", "D 盘也设上了");
+                Places.Drives = both;
+
+                // 有伪装空间时不能清除；在伪装空间里也不能；警报密码不能是空的。失败了，原来的都照旧
+                s = In("第三个密码", 0);
+                Throws<HbException>(delegate { s.MakeDecoy("", 3); }, "警报密码不能是空的");
+                s.MakeDecoy("警报密码", 3);
+                Throws<HbException>(delegate { s.ChangePassword(""); }, "有伪装空间时不能清除");
+                Throws<HbException>(delegate { s.SetDecoyPassword(""); }, "警报密码不能清除");
+                s.Dispose();
+                s = In("警报密码", 0);
+                Throws<HbException>(delegate { s.ChangePassword(""); }, "在伪装空间里不能清除");
+                s.Dispose();
+                s = In("猜错三次", 3);
+                Throws<HbException>(delegate { s.ChangePassword(""); }, "输错密码进来的也不能");
+                s.Dispose();
+                True(Kinds() == "要密码" && Session.Unlock("", 99) == null && Peek("第三个密码", 0) == "C的,D的" && Peek("警报密码", 0) == "", "都照旧");
+                s = In("第三个密码", 0); s.CloseDecoy(false, New());
+                True(s.ChangePassword("").Count == 0, "关掉伪装空间就能清除");
+                s.Dispose();
+
+                // 另建一个有密码的：两个互不相干，不能都没有密码
+                s = Session.Create("另一个密码", "另一个的提示");
+                True(s.Items.Count == 0 && Kinds() == "要密码不用密码" && Session.Hint() == "另一个的提示", "两种都有");
+                Throws<HbException>(delegate { s.ChangePassword(""); }, "已经有一个没有密码的");
+                s.MakeDecoy("警报密码", 0);
+                s.Dispose();
+                True(Peek("", 0) == "C的,D的" && Peek("另一个密码", 0) == "" && Peek("警报密码", 0) == "", "各开各的");
+                s = In("另一个密码", 0); s.CloseDecoy(false, New()); s.Destroy(); s.Dispose();
+
+                // 又点了一次“开始使用”、还是不设密码：打开原来的，不会再建一个
+                s = Session.Create("", "多余的提示");
+                True(Names(s) == "C的,D的" && Session.Hint() == "", "打开原来的");
+                foreach (Item i in s.Items) s.Unhide(i, false, New());
+                Same(a, Print(area + "\\C的"), "放回 C 盘的"); Same(b, Print(dwork + "\\D的"), "放回 D 盘的");
+                s.Destroy(); s.Dispose();
+                True(Kinds() == "" && !Fs.Exists(root) && !Fs.Exists("D:\\.hbx"), "移除以后什么都不剩");
+
+                // 一开始就不设密码
+                s = Session.Create("", "用不着的提示");
+                True(s.NoPassword && Session.Hint() == "", "不设密码，也不留提示");
+                s.Hide(dwork + "\\D的", HideMode.Full, New());
+                s.Dispose();
+                True(Kinds() == "不用密码" && Peek("", 0) == "D的", "直接打开");
+                s = In("", 0); s.Unhide(s.Items[0], false, New());
+                Same(b, Print(dwork + "\\D的"), "放回");
+                s.Destroy(); s.Dispose();
+            }
+            finally { Fault.Hook = null; Tidy(dwork, "D:\\.hbx"); }
+        }
+
         static void Hints()
         {
             Fresh("hints");
@@ -1103,9 +1217,9 @@ namespace HideBox
                 string p = area + "\\真的", q = area + "\\假的";
                 Sample(p, true);
                 SortedDictionary<string, string> before = Print(p), fake = null;
-                Session s = Session.Create("真密码", "旧提示");
+                Session s = Session.Create(what == "set" ? "" : "真密码", "旧提示");
                 s.Hide(p, HideMode.Full, New());
-                if (what != "make")
+                if (what != "make" && what != "clear" && what != "set")
                 {
                     Sample(q, true); fake = Print(q);
                     s.MakeDecoy("警报密码", 2);
@@ -1124,6 +1238,8 @@ namespace HideBox
                         case "wrong": using (Session d = In("随便", 2)) True(d != null, "放进来"); break;
                         case "hint": x.SetHint("新提示"); break;
                         case "password": x.ChangePassword("真密码二"); break;
+                        case "clear": x.ChangePassword(""); break;
+                        case "set": x.ChangePassword("真密码"); break;
                     }
                 };
                 int n = 0; string at = "";
@@ -1145,11 +1261,12 @@ namespace HideBox
                 {
                     s = In("真密码", 0);
                     if (s == null && what == "password") s = In("真密码二", 0);
+                    if (s == null && (what == "clear" || what == "set")) s = In("", 0);
                     True(s != null && Names(s) == "真的", "真实空间");
                     if (what == "wrong") s.Dispose();
                     if (what != "password" || s.CheckPassword("真密码")) act(s);
                     if (what == "wrong") s = In("真密码", 0);
-                    bool gone = what == "delete" || what == "return";
+                    bool gone = what == "delete" || what == "return" || what == "clear" || what == "set";
                     True(s.HasDecoy != gone, "重做之后");
                     if (what == "return") Same(fake, Print(q), "伪装空间的项目放回去"); else True(!Fs.Exists(q), "伪装空间的项目还藏着");
                     s.Unhide(s.Items[0], false, New());
@@ -1159,7 +1276,9 @@ namespace HideBox
                     if (what == "tries") True(Peek("随便", 1) != null, "次数");
                     if (what == "wrong") True(Peek("随便", 1) != null, "记住了这个密码");
                     if (what == "hint") True(Session.Hint() == "新提示", "提示");
-                    s = In("真密码", 0) ?? In("真密码二", 0);
+                    if (what == "clear") True(Kinds() == "不用密码" && Session.Hint() == "", "清除了");
+                    if (what == "set") True(Kinds() == "要密码", "设上了");
+                    s = In("真密码", 0) ?? In("真密码二", 0) ?? In("", 0);
                     if (!gone) s.CloseDecoy(false, New());
                     s.Destroy(); s.Dispose();
                     True(!Fs.Exists(Places.RootFor("C:\\")), "全部移除后不留东西");
@@ -1367,7 +1486,7 @@ namespace HideBox
                     {
                         case "round": Step("往返（完整加密）", () => RoundTrip(HideMode.Full)); Step("往返（快速）", () => RoundTrip(HideMode.Quick)); break;
                         case "single": Step("单个文件（完整加密）", () => SingleFile(HideMode.Full)); Step("单个文件（快速）", () => SingleFile(HideMode.Quick)); break;
-                        case "password": Step("密码、多个磁盘、重装系统", Passwords); Step("新旧保险箱同一个密码", SamePassword); break;
+                        case "password": Step("密码、多个磁盘、重装系统", Passwords); Step("新旧保险箱同一个密码", SamePassword); Step("没有密码", NoPassword); break;
                         case "spaces": Step("伪装空间", Spaces); Step("密码提示", Hints); Step("预设内容", Scenes); Step("密码生成", Makers); break;
                         case "damage": Step("数据损坏", Damage); break;
                         case "links": Step("目录联接与硬链接", Links); break;

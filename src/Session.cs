@@ -47,13 +47,29 @@ namespace HideBox
             return r;
         }
 
-        public static bool AnyVault() { return Discover().Count > 0; }
+        // 改密码时没插着的移动硬盘还是旧密码。同一个保险箱以最新的密码为准，旧密码不再有效。
+        static List<Found> Newest(List<Found> all)
+        {
+            return all.Where(f => !all.Any(g => g.Key.KeyId == f.Key.KeyId && g.Key.Gen > f.Key.Gen)).ToList();
+        }
+
+        // 有没有要密码的保险箱（guarded），有没有不用密码的（free）。都没有，就是还没开始用。
+        public static void Kinds(out bool guarded, out bool free)
+        {
+            guarded = free = false;
+            foreach (Found f in Newest(Discover()))
+            {
+                bool other;
+                if (f.Key.Open("", new Dictionary<string, byte[]>(), out other) != null) free = true; else guarded = true;
+            }
+        }
 
         // ==================== 建立与解锁 ====================
 
-        // 建一个新的保险箱。如果这个密码其实能打开已有的，就直接打开那一个。
+        // 建一个新的保险箱。如果这个密码其实能打开已有的，就直接打开那一个。password 是空的：不设密码，也就用不着提示。
         public static Session Create(string password, string hint)
         {
+            if (password.Length == 0) hint = "";
             Session s = Unlock(password, 0);
             if (s != null) return s;
             s = new Session();
@@ -85,8 +101,7 @@ namespace HideBox
         {
             Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>();
             List<Found> all = Discover();
-            // 改密码时没插着的移动硬盘还是旧密码。同一个保险箱以最新的密码为准，旧密码不再有效。
-            List<Found> valid = all.Where(f => !all.Any(g => g.Key.KeyId == f.Key.KeyId && g.Key.Gen > f.Key.Gen)).ToList();
+            List<Found> valid = Newest(all);
             Session s = new Session();
             try
             {
@@ -100,7 +115,7 @@ namespace HideBox
                     if (other) s.extra = true; else main = true;
                     s.AttachAll(all, f.Key, master, ref first);
                 }
-                if (s.Stores.Count == 0 && first == null)
+                if (s.Stores.Count == 0 && first == null && password.Length > 0)
                     foreach (Found f in valid)
                     {
                         byte[] master = f.Key.OpenFree(wrong);
@@ -160,6 +175,9 @@ namespace HideBox
 
         // ==================== 密码与提示 ====================
 
+        // 现在是不是没有密码。
+        public bool NoPassword { get { return CheckPassword(""); } }
+
         public bool CheckPassword(string password)
         {
             bool other;
@@ -188,13 +206,23 @@ namespace HideBox
 
         // 只需要重新加密主密钥，文件内容不用动，所以很快。
         // 用“另一个密码”进来的，只换掉那一个，警报密码不变。
+        // password 是空的，就是清除密码，提示也一起去掉。
         public List<string> ChangePassword(string password)
         {
+            bool clear = password.Length == 0;
+            // 伪装空间没有密码的话，隐匣一启动就进到它里面，主人就没有地方输入真正的密码了
+            if (clear && Stores[0].IsDecoy) throw new HbException("保险箱还在使用中，现在不能清除密码。");
+            if (clear && HasDecoy) throw new HbException("没有密码的话，谁都直接进到真的里面，伪装空间就没有用了。请先关闭伪装空间。");
             Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>();
             try
             {
                 MustBeNew(password, cache, true);
-                List<string> failed = Update(s => extra ? s.Key.WithExtra(s.Key.Kek(password, cache), s.Master) : s.Key.WithPassword(s.Key.Kek(password, cache), s.Master));
+                List<string> failed = Update(delegate (Store s)
+                {
+                    byte[] kek = s.Key.Kek(password, cache);
+                    KeyFile k = extra ? s.Key.WithExtra(kek, s.Master) : s.Key.WithPassword(kek, s.Master);
+                    return clear ? k.WithHint("", 0) : k;
+                });
                 mark = MarkOf(password);
                 return failed;
             }
@@ -208,7 +236,8 @@ namespace HideBox
             {
                 bool other;
                 if (mine && Stores.Any(s => s.Key.KeyId == f.Key.KeyId)) continue;
-                if (f.Key.Open(password, cache, out other) != null) throw new HbException("这个密码已经用过了，请换一个。");
+                if (f.Key.Open(password, cache, out other) == null) continue;
+                throw new HbException(password.Length == 0 ? "已经有一个没有密码的保险箱了，这个要留着密码，不然两个会混在一起。" : "这个密码已经用过了，请换一个。");
             }
         }
 
@@ -285,6 +314,8 @@ namespace HideBox
         // tries：输错几次密码也进伪装空间，0 表示只有警报密码能进。
         public void MakeDecoy(string password, int tries)
         {
+            if (password.Length == 0) throw new HbException("警报密码不能是空的。");
+            if (NoPassword) throw new HbException("请先设置密码。没有密码的话，谁都直接进到真的里面，伪装空间就没有用。");
             Dictionary<string, byte[]> cache = new Dictionary<string, byte[]>();
             try
             {

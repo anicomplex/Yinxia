@@ -2,7 +2,7 @@
 //
 //   C 盘（用户目录所在盘）放在 %LOCALAPPDATA%\.hbx，其他盘放在根目录的 .hbx，里面是：
 //
-//   <序号>\k  k2          盐、scrypt 参数、用密码加密的主密钥、密码提示（两份相同）
+//   <序号>\k  k2          盐、scrypt 参数、用密码加密的主密钥、密码提示（两份相同）。也可以没有密码，见 KeyFile.Stretch
 //   <序号>\x  x2          索引：有哪些隐藏项目、原位置、当前状态（加密，两份相同）
 //   <序号>\lock           程序运行期间占用，防止两个窗口同时改
 //   <序号>\<项目编号>\
@@ -282,8 +282,11 @@ namespace HideBox
             Fs.WriteDurable(dir + "\\k", raw);
         }
 
+        // 密码是空的，就是没有设置密码：密钥直接由盐算出来，谁都能算，所以打开时什么都不用输入，也不用等。
+        // 这时加密只能让别的软件看不到，挡不住打开隐匣的人。
         public static byte[] Stretch(string password, byte[] salt, int cost, int r, int p)
         {
+            if (password.Length == 0) return Seal.SubKey(salt, "open");
             byte[] pw = Encoding.UTF8.GetBytes(password.Normalize(NormalizationForm.FormC));
             try { return Scrypt.Derive(pw, salt, cost, r, p, 32); }
             finally { Array.Clear(pw, 0, pw.Length); }
