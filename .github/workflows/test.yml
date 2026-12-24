@@ -1,0 +1,30 @@
+# 代码有改动并推送到 main 后，在 GitHub 的 Windows 临时机器上编译、跑测试、操作一遍界面。不需要的话，删掉这个文件就行。
+name: Windows 测试
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'lib/**', 'tests/**', build.bat, .github/workflows/test.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+        part: [engine, fault0, fault1, fault2, ui]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: 编译并测试
+        shell: powershell
+        run: tests\windows.ps1 ${{ matrix.part }}
+      - name: 保存日志和截图
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}-${{ matrix.part }}
+          path: C:\hb-out
+          retention-days: 7
