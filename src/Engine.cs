@@ -21,6 +21,7 @@ namespace HideBox
         public long Total, Done;
         public volatile string Stage = "";
         public volatile bool CanCancel = false, Cancel = false;
+        public volatile bool Halt = false;      // 正在关机。和 Cancel 一起用：已经收进保险箱的不再放回原位置，停在那里
         public readonly List<string> Warnings = new List<string>();
 
         public void Add(long n) { Interlocked.Add(ref Done, n); }
@@ -75,18 +76,19 @@ namespace HideBox
         public int Files, Dirs, Links;
         public bool IsDir;
 
-        public static Survey Of(string path)
+        public static Survey Of(string path, Op op)
         {
             Survey s = new Survey();
             FindEntry top = Fs.Probe(path);
             if (top.IsLink) throw new HbException("“" + top.Name + "”是一个指向别处的链接，请直接隐藏它指向的那个文件夹。");
             s.IsDir = top.IsDir;
-            if (top.IsDir) s.Walk(path); else s.Count(path, top);
+            if (top.IsDir) s.Walk(path, op); else s.Count(path, top);
             return s;
         }
 
-        void Walk(string dir)
+        void Walk(string dir, Op op)
         {
+            op.Check();
             HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (FindEntry f in Fs.List(dir))
             {
@@ -94,7 +96,7 @@ namespace HideBox
                 // Linux 子系统可以造出只差大小写的两个名字，普通目录里放不回去。
                 if (!names.Add(f.Name)) throw new HbException("“" + dir + "”里有只差大小写的同名文件，无法隐藏。");
                 if (f.IsLink) Links++;
-                else if (f.IsDir) { Dirs++; Walk(p); }
+                else if (f.IsDir) { Dirs++; Walk(p, op); }
                 else Count(p, f);
             }
         }
@@ -185,7 +187,7 @@ namespace HideBox
         {
             path = Guard.Normalize(path);
             Guard.Check(path);
-            Survey survey = Survey.Of(path);
+            Survey survey = Survey.Of(path, op);
             foreach (Item i in Items)
             {
                 if (string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase))
@@ -290,6 +292,7 @@ namespace HideBox
             catch (Exception e)
             {
                 op.CanCancel = false;
+                if (op.Halt && e is OperationCanceledException) throw;      // 状态是 Hiding，下次解锁后会接着加密
                 op.Stage = "正在放回原位置";
                 try { PutBack(it, old, committing, op); }
                 catch (Exception e2)

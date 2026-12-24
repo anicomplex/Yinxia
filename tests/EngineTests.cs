@@ -386,7 +386,7 @@ namespace HideBox
                 s.Rehide(it, New()); s.Unhide(it, false, New());
                 Same(before, Print(p), "联接第二次 " + mode);
                 s.Dispose();
-                Throws<HbException>(delegate { Survey.Of(p + "\\联接"); }, "不允许直接隐藏联接");
+                Throws<HbException>(delegate { Survey.Of(p + "\\联接", New()); }, "不允许直接隐藏联接");
                 Fault.FakeLink = null;
 
                 // 硬链接：文件夹外的另一个名字指向同一份内容，隐藏绝不能破坏它
@@ -554,6 +554,39 @@ namespace HideBox
             NoLeak(Places.RootFor("C:\\") + "\\0", secrets);
             foreach (Item z in s.Items) s.Open(z, false, New());
             Same(c, Print(area + "\\可取消"), "收纳后打开（快速）"); Same(inner, Print(p), "收纳后打开（完整）");
+
+            // 关机时正好在藏另一个：它停在保险箱里，别的打开着的也都收进去
+            string now = area + "\\正在藏";
+            Sample(now, true);
+            foreach (HideMode mode in new[] { HideMode.Full, HideMode.Quick })
+                foreach (bool again in new[] { false, true })
+                    foreach (int at in new[] { 1, 4, 9, 15 })
+                    {
+                        Item b = null;
+                        if (again)
+                        {
+                            b = s.Hide(now, mode, New()); s.Open(b, false, New());
+                            Put(now + "\\readme.txt", Data(100 + at, 40000));
+                        }
+                        SortedDictionary<string, string> want = Print(now);
+                        Op halt = New();
+                        int n = 0;
+                        Fault.Hook = delegate { if (++n == at) { halt.Halt = true; halt.Cancel = true; } };
+                        bool stopped = false;
+                        try { if (again) s.Rehide(b, halt); else s.Hide(now, mode, halt); }
+                        catch (OperationCanceledException) { stopped = true; }
+                        finally { Fault.Hook = null; }
+                        s.Stash();
+                        string at2 = mode + (again ? "，重新藏" : "，第一次藏") + "，第 " + at + " 步关机";
+                        True(stopped || at == 15, "应该停下来：" + at2);
+                        True(!Fs.Exists(now) && !Fs.Exists(p) && !Fs.Exists(area + "\\可取消"), "都应从原位置消失：" + at2);
+                        s = Reopen(s, "pw");
+                        RecoverAll(s);
+                        True(s.Items.Count == 3 && s.Items.All(z => z.State == ItemState.Hidden), "下次解锁后应全部完成：" + at2);
+                        foreach (Item z in s.Items) s.Open(z, false, New());
+                        Same(want, Print(now), at2); Same(inner, Print(p), at2); Same(c, Print(area + "\\可取消"), at2);
+                        s.Unhide(s.Items.First(z => z.Path == now), false, New());
+                    }
 
             // 不允许隐藏的位置
             foreach (string bad in new[] { "C:\\", "C:\\windows", "C:\\windows\\system32\\drivers", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "C:\\Program Files", "C:\\users", Places.ProfileBase, Places.RootFor("C:\\") + "\\0", area + "\\不存在的" })

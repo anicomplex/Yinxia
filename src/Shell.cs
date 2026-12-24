@@ -274,7 +274,7 @@ namespace HideBox
                 ((IPersistFile)o).Load(lnk, 0);
                 StringBuilder sb = new StringBuilder(1024);
                 ((IShellLink)o).GetPath(sb, sb.Capacity, IntPtr.Zero, 4);       // SLGP_RAWPATH：只读出来，不去磁盘上找
-                return sb.ToString();
+                return Environment.ExpandEnvironmentVariables(sb.ToString());
             }
             finally { Marshal.FinalReleaseComObject(o); }
         }

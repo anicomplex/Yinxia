@@ -8,6 +8,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -172,6 +173,7 @@ namespace HideBox
         List<string> asks;                  // 右键菜单、拖放、命令行传来的请求，格式见 Program.Parse
         bool creating, busy, leaving, ending, closeLater;
         Op working;                         // 正在后台做的操作
+        Task job;
 
         public MainWindow(Application app, List<string> asks)
         {
@@ -267,6 +269,11 @@ namespace HideBox
             e.RenderTransform = t;
             DoubleAnimation up = new DoubleAnimation(rise, 0, d);
             up.EasingFunction = new CubicEase();
+            up.Completed += delegate
+            {
+                AdornerLayer l = AdornerLayer.GetAdornerLayer(e);       // 键盘焦点框是动画途中定的位，停下来后重新对齐
+                if (l != null) l.Update();
+            };
             t.BeginAnimation(TranslateTransform.YProperty, up);
         }
 
@@ -418,7 +425,8 @@ namespace HideBox
             Native.SetThreadExecutionState(0x80000001);     // 处理期间不让电脑自动睡眠
             Exception error = null;
             working = op;
-            try { await Task.Run(delegate { body(op); }); }
+            job = Task.Run(delegate { body(op); });
+            try { await job; }
             catch (Exception e) { error = e; }
             working = null;
             Native.SetThreadExecutionState(0x80000000);
@@ -654,7 +662,12 @@ namespace HideBox
             else AddMenu(m, "打开它所在的文件夹", Ui.SymbolRegular.FolderOpen24, delegate { Shell.Launch(Fs.Parent(it.Path), true); });
             AddMenu(m, "永久放回原处", Ui.SymbolRegular.ArrowUndo24, delegate { Do(delegate { return Unhide(it); }); });
             m.PlacementTarget = at;
-            m.Placement = PlacementMode.Bottom;
+            m.Placement = PlacementMode.Custom;         // 右边和按钮对齐，不伸到窗口外面
+            m.CustomPopupPlacementCallback = delegate (Size popup, Size target, Point offset)
+            {
+                double dpi = target.Width / at.ActualWidth, shadow = 30 * dpi;      // 菜单四周留了 30 的阴影，尺寸里没算
+                return new[] { new CustomPopupPlacement(new Point(target.Width - popup.Width - shadow, target.Height + 4 * dpi - shadow), PopupPrimaryAxis.Horizontal) };
+            };
             m.IsOpen = true;
         }
 
@@ -801,7 +814,7 @@ namespace HideBox
             List<string> bad = new List<string>();
             Exception e = await Work("正在清点文件", delegate (Op op)
             {
-                op.Stage = "正在清点文件";
+                op.Begin("正在清点文件", 0, true);
                 foreach (string p in input)
                 {
                     try
@@ -812,13 +825,14 @@ namespace HideBox
                         Guard.Check(t.Path);
                         t.Known = session.Items.FirstOrDefault(i => string.Equals(i.Path, t.Path, StringComparison.OrdinalIgnoreCase));
                         if (t.Known != null && t.Known.State != ItemState.Open) throw Session.Taken(t.Known);
-                        t.Survey = Survey.Of(t.Path);
+                        t.Survey = Survey.Of(t.Path, op);
                         t.Volume = new Volume(Volume.RootOf(t.Path));
                         list.Add(t);
                     }
                     catch (HbException x) { bad.Add(x.Message); }
                 }
             });
+            if (e is OperationCanceledException) return;
             if (e != null) { await Ask("没能完成", Explain(e), "知道了"); return; }
 
             // 同时选中了外层和它里面的：只处理外层
@@ -977,25 +991,19 @@ namespace HideBox
             leaving = true;
         }
 
-        // 关机、注销：时间很紧，先把打开着的一次改名收进保险箱，下次解锁后再接着加密。
+        // 关机、注销：时间很紧，先把打开着的一次改名收进保险箱，下次解锁后再接着加密。之后 WPF 会自己退出程序。
         void Shutdown()
         {
-            if (session == null || working != null) return;     // 正在做的事不用管，下次解锁会接着做
+            if (session == null) return;
             ending = true;
+            if (working != null)
+            {
+                working.Halt = true;
+                working.Cancel = true;
+                if (!((IAsyncResult)job).AsyncWaitHandle.WaitOne(4000)) return;     // 没停下来，不能同时动别的
+            }
             session.BeforeMove = null;
             session.Stash();
-            // 万一关机被别的程序取消了，过一会儿自己接着做完。
-            DispatcherTimer t = new DispatcherTimer();
-            t.Interval = TimeSpan.FromSeconds(15);
-            t.Tick += delegate
-            {
-                t.Stop();
-                ending = false;
-                if (session == null) return;
-                session.BeforeMove = Shell.LeaveFolder;
-                Do(Finish);
-            };
-            t.Start();
         }
     }
 }
