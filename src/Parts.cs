@@ -169,7 +169,7 @@ namespace HideBox
     internal sealed class Dialog
     {
         readonly FrameworkElement overlay, card, buttons;
-        readonly Action moved;                  // 打开或者关掉之后要做的事
+        readonly Action<bool> moved;            // 打开（true）或者关掉（false）之后要做的事
         IInputElement from;                     // 打开之前焦点在哪儿，关掉之后还回去
         TaskCompletionSource<int> answer;       // 正在等用户回答
         Func<Task<bool>> accept;                // 点第一个按钮时先检查，返回 false 则不关闭
@@ -178,7 +178,7 @@ namespace HideBox
         public bool IsOpen { get; private set; }
         public bool Asking { get { return answer != null; } }
 
-        public Dialog(FrameworkElement overlay, FrameworkElement card, FrameworkElement buttons, Action moved)
+        public Dialog(FrameworkElement overlay, FrameworkElement card, FrameworkElement buttons, Action<bool> moved)
         {
             this.overlay = overlay; this.card = card; this.buttons = buttons; this.moved = moved;
             card.Focusable = true;
@@ -195,7 +195,7 @@ namespace HideBox
             bool still = overlay.Visibility == Visibility.Visible;      // 上一个还没完全消失，直接接上，免得闪一下
             overlay.Visibility = Visibility.Visible;
             card.Focus();       // 键盘也只管对话框里面
-            moved();
+            moved(true);
             if (still)
             {
                 overlay.BeginAnimation(UIElement.OpacityProperty, null);
@@ -203,7 +203,7 @@ namespace HideBox
                 return;
             }
             Motion.Fade(overlay, 0, 1, 130, 0, null);
-            Motion.Scale(card, 0.94, 1, 240, Motion.Out, delegate { Motion.Realign(card); });
+            Motion.Scale(card, 0.94, 1, 240, Motion.Out, null);
         }
 
         public void Close()
@@ -213,7 +213,7 @@ namespace HideBox
             overlay.IsHitTestVisible = false;
             if (from == null || !from.Focus()) Keyboard.ClearFocus();
             Motion.Fade(overlay, overlay.Opacity, 0, 110, 0, delegate { if (!IsOpen) overlay.Visibility = Visibility.Collapsed; });
-            moved();
+            moved(false);
         }
 
         public Ui.Button Add(string text, bool primary, Action click)

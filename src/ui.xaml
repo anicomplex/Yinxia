@@ -432,7 +432,7 @@
               </ScrollViewer>
             </Border>
             <Border Grid.Row="1" Padding="24,18" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ContentDialogSeparatorBorderBrush}">
-              <UniformGrid x:Name="CardButtons" Rows="1" Margin="-4,0"/>
+              <AdornerDecorator><UniformGrid x:Name="CardButtons" Rows="1" Margin="-4,0"/></AdornerDecorator>    <!-- 键盘焦点框画在对话框里面，跟着它一起出现 -->
             </Border>
           </Grid>
         </Border>
@@ -506,7 +506,7 @@
               </ScrollViewer>
             </Border>
             <Border Grid.Row="1" Padding="24,18" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource ContentDialogSeparatorBorderBrush}">
-              <UniformGrid x:Name="SheetButtons" Rows="1" Margin="-4,0"/>
+              <AdornerDecorator><UniformGrid x:Name="SheetButtons" Rows="1" Margin="-4,0"/></AdornerDecorator>
             </Border>
           </Grid>
         </Border>

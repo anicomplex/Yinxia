@@ -210,7 +210,7 @@ try {
     Press (Id 'MakeCopy'); Start-Sleep 1; $copied = Get-Date
     Must ((Get-Clipboard) -eq $password) '复制到了剪贴板'
     Must ([System.Windows.Forms.Clipboard]::GetDataObject().GetFormats() -contains 'ExcludeClipboardContentFromMonitorProcessing') '并且标明了不要进剪贴板历史'
-    Answer '打印密码卡'; Id 'PrintName' | Out-Null; Start-Sleep 1; Shot '密码卡'
+    Answer '打印密码卡'; Id 'PrintName' | Out-Null; Start-Sleep 1; Shot '密码卡'; Must (-not (Texts).Contains('复制好了')) '刚才那条提示没有挡着打印按钮'
     if ($printer) {
         Answer '打印'
         Wait-For '系统的打印窗口' 40 { [Win]::Ok('Print', $false) } | Out-Null; Start-Sleep 2; Shot '系统的打印窗口'; [void][Win]::Ok('Print', $true)
@@ -239,6 +239,8 @@ try {
     $w.Navigate2("$album\2024 旅行"); Start-Sleep 2
     '后来加的 SECRET-MARKER' | Set-Content "$album\新日记.txt" -Encoding UTF8; $want1 = Digest $album
     Timed '重新隐藏（资源管理器正停在它的子文件夹里）' { Press (RowButton '私人相册' 0); Hidden $album }; Start-Sleep 1; Shot '资源管理器退出来'
+    Must ((Texts).Contains('「私人相册」藏好了'.Replace('「', [string][char]0x201C).Replace('」', [string][char]0x201D))) '藏好之后有提示'
+    Lock; $t = Texts; Shot '刚藏好就锁定'; Must (-not ($t -match '私人相册|影视')) '马上锁定的话，锁定页上不留名字'; Unlock $password
 
     Press (RowButton '私人相册' 0); Back $album
     $holder = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', "`$f=[IO.File]::Open('$album\日记.txt','Open','Read','Read'); Start-Sleep 120"; Start-Sleep 3

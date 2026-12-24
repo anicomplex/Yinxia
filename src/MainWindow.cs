@@ -63,7 +63,12 @@ namespace HideBox
             Get<ContentControl>("DropLogo").Content = dropLogo;
             Get<ItemsControl>("List").ItemsSource = rows;
 
-            Action moved = delegate { if (session == null && !card.IsOpen && !sheet.IsOpen) pass1.Focus(); Drift(); };
+            Action<bool> moved = delegate (bool opened)
+            {
+                if (!opened) Untoast();
+                if (session == null && !card.IsOpen && !sheet.IsOpen) pass1.Focus();
+                Drift();
+            };
             card = new Dialog(Get<FrameworkElement>("Overlay"), Get<FrameworkElement>("Card"), Get<FrameworkElement>("CardButtons"), moved);
             sheet = new Dialog(Get<FrameworkElement>("SheetOverlay"), Get<FrameworkElement>("Sheet"), Get<FrameworkElement>("SheetButtons"), moved);
 
@@ -157,6 +162,7 @@ namespace HideBox
         {
             foreach (string v in new[] { "LockView", "MainView", "SettingsView" }) Show(v, v == name);
             view = name;
+            Untoast();
             Motion.Enter(Get<UIElement>(name == "LockView" ? "LockCard" : name), dx, dy, 280, 0);
             Drift();
             if (name == "MainView") Refresh();
@@ -364,6 +370,7 @@ namespace HideBox
         {
             if (busy) return;
             busy = true;
+            Untoast();
             Exception bad = null;
             try { await action(); }
             catch (Exception e) { bad = e; }
@@ -388,6 +395,13 @@ namespace HideBox
             if (!Motion.On) return;
             Motion.Run(up, TranslateTransform.YProperty, 36, 0, 380, 0, Motion.Spring, null);
             Motion.Scale(Get<UIElement>("ToastIcon"), 0.2, 1, 480, Motion.Spring, null);
+        }
+
+        // 接着做别的事了，上一条提示马上收起来：不能盖住对话框的按钮，更不能带着隐藏项目的名字留在锁定页上。
+        void Untoast()
+        {
+            Get<UIElement>("Toast").BeginAnimation(UIElement.OpacityProperty, null);
+            SetText("ToastText", "");
         }
 
         // ==================== 解锁 ====================
