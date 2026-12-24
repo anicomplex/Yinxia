@@ -296,36 +296,41 @@ namespace HideBox
     internal sealed class BoxLogo : Viewbox
     {
         readonly RotateTransform lid = new RotateTransform(0, 0.5, 7.5);     // 绕左下角转
-        readonly TranslateTransform move = new TranslateTransform();
+        readonly TranslateTransform move = new TranslateTransform(), sink = new TranslateTransform();     // 纸；整个盒子
         readonly System.Windows.Shapes.Rectangle sheet;
         readonly UIElement light;
-        readonly double wide;       // 盖子打开的角度
+        readonly double wide, low;      // 盖子打开的角度；盒子往下沉多少，给盖子让出地方
         int turn;
 
         // tile：带渐变色的圆角底板。不带底板时盖子可以开得更大。
         public BoxLogo(double size, bool tile)
         {
             Width = Height = size;
-            wide = tile ? -36 : -64;
-            Canvas c = new Canvas();
+            wide = tile ? -36 : -50;
+            low = tile ? 4 : 8.75;
+            Canvas c = new Canvas(), box = new Canvas();
             c.Width = c.Height = 64;
             if (tile)
             {
                 System.Windows.Shapes.Rectangle back = Block(c, 0, 0, 64, 64, 14.7, null);
                 back.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Brand");
             }
+            c.Children.Add(box);
+            box.RenderTransform = sink;
             RadialGradientBrush glow = new RadialGradientBrush(Color.FromArgb(0xD0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255));
             glow.Freeze();
-            light = Block(c, 17, 12, 30, 26, 0, glow);
+            light = Block(box, 17, 12, 30, 26, 0, glow);
             light.Opacity = 0;
-            sheet = Block(c, 25.5, 28.5, 13, 15, 1.6, Brushes.White);
+            SolidColorBrush paper = new SolidColorBrush(Color.FromArgb(0xB0, 255, 255, 255));      // 半透明，经过盖子时才分得清
+            paper.Freeze();
+            sheet = Block(box, 25.5, 28.5, 13, 15, 1.6, paper);
             sheet.RenderTransform = move;
             sheet.Opacity = 0;
             System.Windows.Shapes.Path body = new System.Windows.Shapes.Path();
             body.Data = Geometry.Parse("M19.2,26.8 H45 V40.2 A6,6 0 0 1 39,46.2 H25.2 A6,6 0 0 1 19.2,40.2 Z M29.15,30.2 A1.15,1.15 0 0 0 29.15,32.5 H34.85 A1.15,1.15 0 0 0 34.85,30.2 Z");
             body.Fill = Brushes.White;
-            c.Children.Add(body);
-            Block(c, 17.5, 17.2, 29, 7.5, 2.6, Brushes.White).RenderTransform = lid;
+            box.Children.Add(body);
+            Block(box, 17.5, 17.2, 29, 7.5, 2.6, Brushes.White).RenderTransform = lid;
             Child = c;
         }
 
@@ -351,6 +356,7 @@ namespace HideBox
         void Lid(bool on, int delay)
         {
             Motion.Run(lid, RotateTransform.AngleProperty, lid.Angle, on ? wide : 0, on ? 340 : 260, delay, on ? Motion.Spring : Motion.Out, null);
+            Motion.Run(sink, TranslateTransform.YProperty, sink.Y, on ? low : 0, on ? 340 : 260, delay, on ? Motion.Spring : Motion.Out, null);
             Motion.Run(light, UIElement.OpacityProperty, light.Opacity, on ? 0.75 : 0, 260, delay, Motion.Out, null);
         }
 

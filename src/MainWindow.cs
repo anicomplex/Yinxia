@@ -30,7 +30,7 @@ namespace HideBox
 
         readonly SecretBox pass1, pass2, oldPass, newPass1, newPass2;
         readonly Dialog card, sheet;                // 对话框；生成密码和打印预览单独一层，能盖在对话框上面
-        readonly BoxLogo lockLogo = new BoxLogo(76, true), addLogo = new BoxLogo(112, false), emptyLogo = new BoxLogo(104, true), dropLogo = new BoxLogo(112, true);
+        readonly BoxLogo lockLogo = new BoxLogo(76, true), addLogo = new BoxLogo(102, false), emptyLogo = new BoxLogo(104, true), dropLogo = new BoxLogo(112, true);
         readonly ObservableCollection<Row> rows = new ObservableCollection<Row>();
         readonly DispatcherTimer settle = new DispatcherTimer();
         Session session;                    // 正在用的空间，null 表示锁着
